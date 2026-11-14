@@ -1,0 +1,39 @@
+# Changelog
+
+Significant changes and milestones. Format based on Keep a Changelog. Commit
+hashes refer to `main`.
+
+## [Unreleased]
+
+### Added
+- Project tracking system: `PROJECT_STATUS.md`, `ROADMAP.md`, `TASK_TRACKER.md`,
+  `MANUAL_ACTIONS.md`, `TECHNICAL_DECISIONS.md`, `CHANGELOG.md`, and `CLAUDE.md`
+  (session protocol).
+- GitHub Actions CI workflow with a PostgreSQL 18 service (not yet run; needs push).
+- Environment audit findings: exchange API domains are unreachable on the current
+  network (DNS-level); Binance spot verified live via `data-api.binance.vision`.
+
+### Changed
+- `docs/STATUS.md` now points to `PROJECT_STATUS.md` (its content moved into the new tracking files).
+
+## 2026-11-14
+
+### Added
+- `36944b0` README and implementation status.
+- `229f5ca` Provider-neutral AI interpretation core: evidence pack, strict
+  schema, grounding checks, bounded re-ask loop.
+- `db0111b` Deterministic analysis engine: indicators (cross-checked against `ta`),
+  pivots, divergence, trend, patterns, risk sizing, screening.
+- `591661a` Exchange adapter architecture, shared HTTP client, Binance spot +
+  USDⓈ-M adapter; candle validation, dedupe, gap detection, paged fetching.
+- `8036050` ruff lint config, structured logging with redaction, domain error
+  hierarchy, opt-in guard on legacy scripts.
+
+### Fixed
+- `migrations/env.py` no longer disables application loggers when Alembic runs in-process.
+- Removed unused imports in `market_candle.py` and `candle_repository.py`.
+
+### Baseline
+- `c7bf8de` Initial project baseline, committed by the owner. Includes the guarded test suite
+  (dev-DB isolation), `pyproject.toml`, the corrected lockfile, and the
+  initial migration `c10f029cf102`.

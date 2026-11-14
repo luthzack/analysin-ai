@@ -4,8 +4,9 @@ Evidence-based cryptocurrency market intelligence: exchange data ingestion,
 deterministic technical analysis, and AI interpretation that is constrained to
 the computed evidence.
 
-> Status: under active development. See [docs/STATUS.md](docs/STATUS.md) for
-> what is implemented, what is verified, and what is blocked.
+> Status: under active development. See [PROJECT_STATUS.md](PROJECT_STATUS.md)
+> (dashboard), [TASK_TRACKER.md](TASK_TRACKER.md) and
+> [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md) for what is verified, blocked, or needs you.
 
 ## Architecture
 

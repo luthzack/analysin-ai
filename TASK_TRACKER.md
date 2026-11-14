@@ -1,0 +1,126 @@
+# Task Tracker
+
+Last audit: 2026-11-14 · Baseline for evidence: commit `36944b0` on `main`.
+
+Statuses: NOT STARTED · IN PROGRESS · BLOCKED · COMPLETED · NEEDS VERIFICATION
+
+**COMPLETED** requires automated tests that were executed and passed (or, where
+stated, a recorded manual verification). Code that exists but whose tests have
+never run is **NEEDS VERIFICATION** and is not counted as complete.
+
+Weights (1–8) reflect complexity and importance; they drive the progress
+calculation in [PROJECT_STATUS.md](PROJECT_STATUS.md). Manual actions (`MA-*`)
+are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
+
+## Phase 1 — Test infrastructure
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T1.1 | Test DB isolation (URL redirect before backend import, `_test` name guard, unreachable fallback) | Critical | 3 | COMPLETED | — | `tests/conftest.py`, `tests/_db_guard.py`; `tests/test_db_guard.py` (8 tests) pass | — |
+| T1.2 | Port legacy scripts to pytest integration tests (asset, candle, migration drift, DB health) | High | 3 | NEEDS VERIFICATION | T1.5 | 28 integration tests in `tests/integration/`, `tests/test_api_health.py`; **never executed** | Run against `analysin_test` |
+| T1.3 | Create `analysin_test` database | Critical | 1 | BLOCKED | MA-01 | Verified absent 2026-11-14 (`pg_database`) | User action MA-01 |
+| T1.4 | Configure `TEST_DATABASE_URL` in `.env` (derived from `DATABASE_URL`, not displayed) | Critical | 1 | BLOCKED | T1.3 | Absent from `.env` | Claude can do this once T1.3 is done |
+| T1.5 | Full integration suite green on test DB (incl. `alembic upgrade head` on test DB only) | Critical | 3 | BLOCKED | T1.4 | — | Run; fix failures |
+| T1.6 | CI pipeline (GitHub Actions, PostgreSQL service, ruff + pytest) | High | 3 | NEEDS VERIFICATION | MA-06 | `.github/workflows/ci.yml` written this session; never run | Push (MA-06) and confirm a green run |
+| T1.7 | Lint configuration (ruff E/F/W/B) | Medium | 1 | COMPLETED | — | `pyproject.toml [tool.ruff]`; `ruff check .` clean | — |
+
+## Phase 2 — Backend reliability
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T2.1 | Structured logging (text/JSON, secret-key redaction) | Medium | 2 | COMPLETED | — | `backend/core/logging.py`; `tests/test_logging.py` (5) pass | — |
+| T2.2 | Domain error hierarchy | Medium | 1 | COMPLETED | — | `backend/core/errors.py`; exercised by exchange/HTTP tests | API mapping (T9.5) |
+| T2.3 | Legacy scripts refuse to run without explicit opt-in | High | 1 | COMPLETED | — | `tests/test_legacy_scripts.py` (4) pass | — |
+| T2.4 | Repositories flush-only; service layer owns commits (atomic units of work) | Critical | 5 | NOT STARTED | T1.5 | — | Refactor + integration tests |
+| T2.5 | Fix `upsert_candles`: in-batch duplicates, >~4.6k rows (param limit), closed→open regression, true rowcount, skip no-op updates | Critical | 5 | NOT STARTED | T1.5 | Defects pinned by 2 strict-xfail tests (not yet run) | Fix; remove xfail markers |
+| T2.6 | Lazy settings/engine; `.env` resolved from project root | High | 3 | NOT STARTED | T1.5 | — | Refactor `config.py`, `connection.py`, `migrations/env.py` |
+| T2.7 | Force UTC session timezone on DB connections | Low | 1 | NOT STARTED | T1.5 | Session TZ verified `Asia/Bangkok` | Add connect option + test |
+
+## Phase 3 — Database architecture
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T3.1 | `ExchangeMarket` model + migration (exchange, market_type, native_symbol, base/quote/settle asset FKs, tick/step/contract size, status) | Critical | 8 | NOT STARTED | T2.4, T1.5 | — | Model, migration, tests |
+| T3.2 | Re-key `market_candles` to `exchange_market_id`; CHECK constraints; drop redundant index; price precision | Critical | 5 | NOT STARTED | T3.1 | Table has 0 rows (verified) | Migration + tests |
+| T3.3 | Link `analyses` to `exchange_market`; composite FK for asset consistency; `timeframe`→`interval`; `updated_at` | High | 3 | NOT STARTED | T3.1 | Table has 0 rows | Migration + tests |
+| T3.4 | Job queue schema: JSONB, `run_after`, `locked_at`, `locked_by`, indexes, FK index | High | 3 | BLOCKED | MA-04, T3.1 | — | Decision on nullable `analysis_id` |
+| T3.5 | Upgrade → downgrade → upgrade verified on test DB; no drift | Critical | 2 | NOT STARTED | T3.1–T3.4 | — | — |
+| T3.6 | Apply migration #2 to the development DB (after fresh `pg_dump`) | High | 1 | NOT STARTED | T3.5, MA-05 | — | Needs explicit approval |
+
+## Phase 4 — Exchange integration
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T4.1 | `ExchangeAdapter` protocol, `InstrumentInfo`, shared HTTP client (timeouts, retries, Retry-After, 418 handling, throttling, no body leakage) | Critical | 5 | COMPLETED | — | `backend/exchanges/{base,http,registry}.py`; `tests/test_exchange_http.py` (9) pass | — |
+| T4.2 | Binance spot adapter (exchangeInfo, klines) | Critical | 5 | COMPLETED | — | `tests/test_binance_adapter.py` pass; **live check 2026-11-14** via `data-api.binance.vision`: 5 BTCUSDT 1h candles fetched and validated, exchangeInfo OK | Default base URL decision (MA-02) |
+| T4.3 | Binance USDⓈ-M perpetual adapter | High | 3 | NEEDS VERIFICATION | MA-02 | Unit tests pass (synthetic fixtures); live: `fapi.binance.com` unreachable from this network | Live verification |
+| T4.4 | Bybit adapter | Medium | 4 | NOT STARTED | — (live test: MA-02) | — | Implement with fixtures; live test blocked |
+| T4.5 | OKX adapter | Medium | 4 | NOT STARTED | — (live test: MA-02) | — | Implement with fixtures; live test blocked |
+| T4.6 | Instrument sync + explicit exchange-asset → global `Asset` mapping workflow | High | 4 | NOT STARTED | T3.1 | — | Service + tests |
+
+## Phase 5 — Market data ingestion
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T5.1 | Interval alignment, UTC enforcement, candle validation, closed-wins dedupe, gap detection | Critical | 3 | COMPLETED | — | `backend/market/`; `tests/test_market_intervals_candles.py` pass; mutation check caught regressions | — |
+| T5.2 | Paged range fetching over any adapter | High | 3 | COMPLETED | T4.1 | `backend/ingestion/fetching.py`; `tests/test_ingestion_fetching.py` (7) pass | — |
+| T5.3 | Persist fetched candles (via fixed upsert) | Critical | 3 | NOT STARTED | T2.5, T3.2 | — | — |
+| T5.4 | Historical backfill service (resumable) | High | 4 | NOT STARTED | T5.3 | — | — |
+| T5.5 | Incremental sync + reconciliation of recently closed candles | High | 4 | NOT STARTED | T5.3 | — | — |
+| T5.6 | Gap detection against stored data + repair | Medium | 2 | NOT STARTED | T5.3 | — | — |
+
+## Phase 6 — Background job processing
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T6.1 | Job repository + creation API (service layer) | High | 3 | NOT STARTED | T3.4 | — | — |
+| T6.2 | Worker with `FOR UPDATE SKIP LOCKED` claiming; concurrency tests | Critical | 5 | NOT STARTED | T6.1 | — | — |
+| T6.3 | Retry/backoff, failure states, lock expiry reclaim | High | 3 | NOT STARTED | T6.2 | — | — |
+| T6.4 | Scheduling (recurring sync/analysis jobs) | Medium | 3 | NOT STARTED | T6.2 | — | — |
+
+## Phase 7 — Analysis engine
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T7.1 | Indicators: SMA, EMA, RSI, MACD, Bollinger, ATR | Critical | 4 | COMPLETED | — | `tests/analysis/test_indicators.py` pass; tail values match `ta` library to 1e-9 | — |
+| T7.2 | Pivots (no look-ahead), trend classification, divergence detection | High | 4 | COMPLETED | — | `tests/analysis/test_structure.py` pass | — |
+| T7.3 | Candlestick + double top/bottom patterns | Medium | 3 | COMPLETED | — | `tests/analysis/test_structure.py` pass | Trend-context filters (optional) |
+| T7.4 | Risk: Decimal position sizing, ATR stop, reward/risk | High | 2 | COMPLETED | — | `tests/analysis/test_risk_screening.py` pass | — |
+| T7.5 | Snapshot + screening | Medium | 2 | COMPLETED | — | `tests/analysis/test_risk_screening.py` pass | — |
+| T7.6 | Run analysis on stored candles and persist results/evidence | High | 3 | NOT STARTED | T5.3, T3.3 | — | — |
+
+## Phase 8 — AI interpretation
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T8.1 | Evidence pack, strict schema, grounding checks, provider-neutral re-ask loop | Critical | 5 | COMPLETED | T7.* | `backend/ai/`; `tests/test_ai_interpretation.py` (17) pass; mutation check | — |
+| T8.2 | Concrete LLM provider adapter | High | 3 | BLOCKED | MA-03 | — | Provider choice + API key |
+| T8.3 | Persist interpretations with prompt version, provider, model | Medium | 2 | NOT STARTED | T3.3, T8.2 | — | — |
+| T8.4 | Evaluation set for interpretation quality | Medium | 3 | BLOCKED | T8.2 | — | Paid runs need approval |
+
+## Phase 9 — API and security
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T9.1 | `/api/v1` routers + Pydantic request/response schemas | High | 4 | NOT STARTED | T5.*, T7.6 | Only `/`, `/health`, `/health/database` exist | — |
+| T9.2 | Authentication with scoped service tokens (hashed, rotatable) | Critical | 4 | NOT STARTED | T3.* | `SERVICE_TOKEN` setting exists but is unused | — |
+| T9.3 | Job submission and status endpoints | High | 3 | NOT STARTED | T6.1 | — | — |
+| T9.4 | Idempotency keys | High | 3 | NOT STARTED | T9.3 | — | — |
+| T9.5 | Structured API errors (domain error → HTTP mapping) | Medium | 2 | NOT STARTED | T9.1 | — | — |
+| T9.6 | Rate limiting + input validation limits | Medium | 2 | NOT STARTED | T9.1 | — | — |
+
+## Phase 10 — UiPath integration
+
+| ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
+|---|---|---|---|---|---|---|---|
+| T10.1 | UiPath-facing API contract (OpenAPI, examples, error codes) | Medium | 2 | NOT STARTED | T9.* | — | — |
+| T10.2 | Job `source` / `external_ref` fields for orchestration traceability | Low | 1 | NOT STARTED | T6.1 | — | — |
+| T10.3 | End-to-end acceptance test from UiPath Orchestrator | Medium | 2 | NOT STARTED | T10.1, MA-08 | — | Manual |
+
+## Housekeeping (not weighted)
+
+| ID | Description | Pri | Status | Dependencies | Notes |
+|---|---|---|---|---|---|
+| H1 | Remove 27 empty package-named directories | Low | BLOCKED | OP-06 | Untracked by git; harmless |
+| H2 | Remove legacy `scripts/test_*.py` (ported to `tests/`) | Low | BLOCKED | OP-06, T1.5 | Guarded; only after integration tests pass |
+| H3 | Remove leftover BTC test row in dev `assets` | Low | BLOCKED | OP-06 | Deletion of dev data requires approval |

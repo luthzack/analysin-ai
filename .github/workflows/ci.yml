@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: analysin_ci
+          POSTGRES_PASSWORD: analysin_ci  # throwaway, CI-only container
+          POSTGRES_DB: analysin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U analysin_ci -d analysin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # DATABASE_URL is required by Settings but is never used by tests:
+      # tests/conftest.py redirects it to TEST_DATABASE_URL before any import.
+      DATABASE_URL: postgresql+psycopg://analysin_ci:analysin_ci@localhost:5432/ci_unused
+      TEST_DATABASE_URL: postgresql+psycopg://analysin_ci:analysin_ci@localhost:5432/analysin_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-lock.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Tests (unit + integration)
+        run: pytest -ra
