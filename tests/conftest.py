@@ -31,7 +31,7 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from backend.database.connection import engine  # noqa: E402
+from backend.database.connection import get_engine  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -42,7 +42,7 @@ def migrated_engine():
 
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     command.upgrade(config, "head")
-    return engine
+    return get_engine()
 
 
 @pytest.fixture

@@ -2,11 +2,11 @@ from collections.abc import Generator
 
 from sqlalchemy.orm import Session
 
-from backend.database.connection import SessionLocal
+from backend.database.connection import get_sessionmaker
 
 
 def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
+    db = get_sessionmaker()()
 
     try:
         yield db

@@ -27,6 +27,7 @@ await the owner.
 | TD-16 | Status/type columns: Python `StrEnum` + DB CHECK constraints, not native PG ENUM | Planned | ENUM types are awkward to migrate | Constraints must be kept in sync with the enums |
 | TD-17 | Repositories flush only; services own commits | Planned (T2.4) | Atomic multi-step operations; easier transactional tests | Callers must manage transactions |
 | TD-19 | `Candle.trade_count` is optional; `None` means "not reported" rather than `0` | Accepted | Bybit (and OKX) klines have no trade count; `0` would be false data | DB column must become nullable in migration #2 (T3.2) |
+| TD-19a | Settings, engine and session factory are created lazily (`get_settings()`, `get_engine()`); `.env` resolved from the project root; every DB session uses UTC | Accepted | Imports should not need configuration; CWD-independent config; consistent timestamps | `lru_cache` means env changes after first use need `cache_clear()` |
 | TD-18 | Fixed-duration intervals only (1m–12h, 1d, 1w); epoch alignment, weeks start Monday 00:00 UTC | Accepted | Matches Binance/Bybit/OKX for these intervals; avoids calendar maths | `1M` and `3d` unsupported for now |
 
 ## Testing and quality

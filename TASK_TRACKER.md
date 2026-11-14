@@ -33,8 +33,8 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | T2.3 | Legacy scripts refuse to run without explicit opt-in | High | 1 | COMPLETED | — | `tests/test_legacy_scripts.py` (4) pass | — |
 | T2.4 | Repositories flush-only; service layer owns commits (atomic units of work) | Critical | 5 | NOT STARTED | T1.5 | — | Refactor + integration tests |
 | T2.5 | Fix `upsert_candles`: in-batch duplicates, >~4.6k rows (param limit), closed→open regression, true rowcount, skip no-op updates | Critical | 5 | NOT STARTED | T1.5 | Defects pinned by 2 strict-xfail tests (not yet run) | Fix; remove xfail markers |
-| T2.6 | Lazy settings/engine; `.env` resolved from project root | High | 3 | NOT STARTED | T1.5 | — | Refactor `config.py`, `connection.py`, `migrations/env.py` |
-| T2.7 | Force UTC session timezone on DB connections | Low | 1 | NOT STARTED | T1.5 | Session TZ verified `Asia/Bangkok` | Add connect option + test |
+| T2.6 | Lazy settings/engine; `.env` resolved from project root | High | 3 | COMPLETED | — | `get_settings()`/`get_engine()`/`get_sessionmaker()` with backward-compatible module attributes; `tests/test_config_connection.py` (7) pass incl. subprocess proof that imports need no valid URL and settings load from another CWD; `alembic current` works through the factory | — |
+| T2.7 | Force UTC session timezone on DB connections | Low | 1 | COMPLETED | — | `CONNECT_ARGS` `-c timezone=UTC`; unit test; read-only live check 2026-11-14 through the app engine: `SHOW timezone` = UTC (was `Asia/Bangkok`), `now()` offset 0 | Integration test `tests/integration/test_connection.py` runs once the test DB exists |
 
 ## Phase 3 — Database architecture
 

@@ -2,7 +2,7 @@ from logging.config import fileConfig
 
 from alembic import context
 
-from backend.database.connection import Base, engine
+from backend.database.connection import Base, get_engine
 import backend.database.models  # noqa: F401  (registers models on Base.metadata)
 
 config = context.config
@@ -16,7 +16,7 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    url = engine.url.render_as_string(hide_password=False)
+    url = get_engine().url.render_as_string(hide_password=False)
 
     context.configure(
         url=url,
@@ -31,7 +31,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    with engine.connect() as connection:
+    with get_engine().connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

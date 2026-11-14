@@ -43,7 +43,9 @@ def test_rejects_malformed_url():
 
 def test_process_never_points_at_dev_database():
     """conftest must have redirected DATABASE_URL before backend import."""
-    from backend.core.config import settings
+    from backend.core.config import get_settings
+
+    settings = get_settings()
 
     assert settings.DATABASE_URL == os.environ["DATABASE_URL"]
     assert (

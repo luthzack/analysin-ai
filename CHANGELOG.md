@@ -20,6 +20,8 @@ hashes refer to `main`.
   network (DNS-level); Binance spot verified live via `data-api.binance.vision`.
 
 ### Changed
+- Settings and the DB engine are created lazily; `.env` is resolved from the project root;
+  DB sessions use UTC (previously the server default, `Asia/Bangkok`).
 - `Candle.trade_count` is now optional (`None` when the exchange does not report it).
 - `docs/STATUS.md` now points to `PROJECT_STATUS.md` (its content moved into the new tracking files).
 
