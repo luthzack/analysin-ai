@@ -3,12 +3,13 @@ from logging.config import fileConfig
 from alembic import context
 
 from backend.database.connection import Base, engine
-import backend.database.models
+import backend.database.models  # noqa: F401  (registers models on Base.metadata)
 
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep application loggers alive when migrations run in-process (e.g. tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # SQLAlchemy metadata for autogenerate
 target_metadata = Base.metadata

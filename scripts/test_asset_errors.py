@@ -1,3 +1,18 @@
+"""Legacy manual script: WRITES TO THE DATABASE IN DATABASE_URL (normally the dev DB).
+
+Superseded by the pytest suite in tests/. It refuses to run unless explicitly
+opted in:  ANALYSIN_ALLOW_DEV_DB_WRITES=1 python -m scripts.<name>
+"""
+
+import os
+import sys
+
+if os.environ.get("ANALYSIN_ALLOW_DEV_DB_WRITES") != "1":
+    sys.stderr.write(
+        "Refusing to run: this legacy script writes to the database in DATABASE_URL.\n"
+        "Use `pytest` instead, or set ANALYSIN_ALLOW_DEV_DB_WRITES=1 to run it anyway.\n"
+    )
+    sys.exit(2)
 
 from sqlalchemy.exc import IntegrityError
 

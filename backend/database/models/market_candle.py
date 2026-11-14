@@ -7,7 +7,6 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Index,
-    Integer,
     Numeric,
     String,
     UniqueConstraint,

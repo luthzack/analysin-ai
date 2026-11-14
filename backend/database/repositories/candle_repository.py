@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import select, func, delete
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 

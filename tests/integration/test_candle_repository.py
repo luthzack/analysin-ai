@@ -40,7 +40,8 @@ def fetch(db_session, **kwargs):
 
 
 def test_bulk_insert(db_session):
-    assert upsert_candles(db_session, [make_candle(T0), make_candle(T0 + timedelta(minutes=1))]) == 2
+    batch = [make_candle(T0), make_candle(T0 + timedelta(minutes=1))]
+    assert upsert_candles(db_session, batch) == 2
     assert len(fetch(db_session)) == 2
 
 

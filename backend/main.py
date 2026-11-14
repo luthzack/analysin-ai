@@ -1,9 +1,16 @@
+import logging
+
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.core.config import settings
+from backend.core.logging import configure_logging
 from backend.database.dependencies import get_db
+
+configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Analysin AI",
@@ -37,6 +44,7 @@ def database_health(db: Session = Depends(get_db)):
         }
 
     except SQLAlchemyError as exc:
+        logger.error("Database health check failed: %s", type(exc).__name__)
         raise HTTPException(
             status_code=503,
             detail="Database unavailable"

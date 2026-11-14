@@ -45,6 +45,7 @@ python-multipart==0.0.33
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1
+ruff==0.17.5
 scipy==1.18.1
 SQLAlchemy==2.1.8
 starlette==1.10.0
