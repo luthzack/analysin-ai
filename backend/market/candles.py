@@ -26,7 +26,7 @@ class Candle:
     close: Decimal
     base_volume: Decimal
     quote_volume: Decimal
-    trade_count: int
+    trade_count: int | None  # None: the exchange does not report it (e.g. Bybit)
     is_closed: bool
 
 
@@ -48,7 +48,8 @@ def validate_candle(candle: Candle, interval: str) -> Candle:
         raise ValidationError(f"Non-positive low price at {open_time.isoformat()}")
     if candle.high < max(candle.open, candle.close) or candle.low > min(candle.open, candle.close):
         raise ValidationError(f"OHLC range inconsistent at {open_time.isoformat()}")
-    if candle.base_volume < 0 or candle.quote_volume < 0 or candle.trade_count < 0:
+    negative_trades = candle.trade_count is not None and candle.trade_count < 0
+    if candle.base_volume < 0 or candle.quote_volume < 0 or negative_trades:
         raise ValidationError(f"Negative volume or trade count at {open_time.isoformat()}")
 
     return candle

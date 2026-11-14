@@ -152,7 +152,7 @@ def test_limit_bounds(limit):
 
 def test_registry():
     settings = Settings(DATABASE_URL="postgresql+psycopg://x@127.0.0.1:1/none")
-    assert supported_exchanges() == ["BINANCE"]
+    assert supported_exchanges() == ["BINANCE", "BYBIT"]
     adapter = create_adapter("binance", settings)
     assert isinstance(adapter, BinanceAdapter)
     adapter.close()

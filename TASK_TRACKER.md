@@ -1,6 +1,6 @@
 # Task Tracker
 
-Last audit: 2026-11-14 · Baseline for evidence: commit `36944b0` on `main`.
+Last audit: 2026-11-14 · Evidence as of the commit that last changed this file on `main`.
 
 Statuses: NOT STARTED · IN PROGRESS · BLOCKED · COMPLETED · NEEDS VERIFICATION
 
@@ -41,7 +41,7 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
 |---|---|---|---|---|---|---|---|
 | T3.1 | `ExchangeMarket` model + migration (exchange, market_type, native_symbol, base/quote/settle asset FKs, tick/step/contract size, status) | Critical | 8 | NOT STARTED | T2.4, T1.5 | — | Model, migration, tests |
-| T3.2 | Re-key `market_candles` to `exchange_market_id`; CHECK constraints; drop redundant index; price precision | Critical | 5 | NOT STARTED | T3.1 | Table has 0 rows (verified) | Migration + tests |
+| T3.2 | Re-key `market_candles` to `exchange_market_id`; CHECK constraints; drop redundant index; price precision; `trade_count` nullable (Bybit does not report it) | Critical | 5 | NOT STARTED | T3.1 | Table has 0 rows (verified) | Migration + tests |
 | T3.3 | Link `analyses` to `exchange_market`; composite FK for asset consistency; `timeframe`→`interval`; `updated_at` | High | 3 | NOT STARTED | T3.1 | Table has 0 rows | Migration + tests |
 | T3.4 | Job queue schema: JSONB, `run_after`, `locked_at`, `locked_by`, indexes, FK index | High | 3 | BLOCKED | MA-04, T3.1 | — | Decision on nullable `analysis_id` |
 | T3.5 | Upgrade → downgrade → upgrade verified on test DB; no drift | Critical | 2 | NOT STARTED | T3.1–T3.4 | — | — |
@@ -54,7 +54,7 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | T4.1 | `ExchangeAdapter` protocol, `InstrumentInfo`, shared HTTP client (timeouts, retries, Retry-After, 418 handling, throttling, no body leakage) | Critical | 5 | COMPLETED | — | `backend/exchanges/{base,http,registry}.py`; `tests/test_exchange_http.py` (9) pass | — |
 | T4.2 | Binance spot adapter (exchangeInfo, klines) | Critical | 5 | COMPLETED | — | `tests/test_binance_adapter.py` pass; **live check 2026-11-14** via `data-api.binance.vision`: 5 BTCUSDT 1h candles fetched and validated, exchangeInfo OK | Default base URL decision (MA-02) |
 | T4.3 | Binance USDⓈ-M perpetual adapter | High | 3 | NEEDS VERIFICATION | MA-02 | Unit tests pass (synthetic fixtures); live: `fapi.binance.com` unreachable from this network | Live verification |
-| T4.4 | Bybit adapter | Medium | 4 | NOT STARTED | — (live test: MA-02) | — | Implement with fixtures; live test blocked |
+| T4.4 | Bybit adapter (V5: spot + linear perpetuals) | Medium | 4 | NEEDS VERIFICATION | MA-02 (live) | `backend/exchanges/bybit.py`; `tests/test_bybit_adapter.py` (12) pass incl. 2,500-candle paged fetch; mutation check on window cap; `api.bybit.com` unreachable from this network | Live smoke check |
 | T4.5 | OKX adapter | Medium | 4 | NOT STARTED | — (live test: MA-02) | — | Implement with fixtures; live test blocked |
 | T4.6 | Instrument sync + explicit exchange-asset → global `Asset` mapping workflow | High | 4 | NOT STARTED | T3.1 | — | Service + tests |
 

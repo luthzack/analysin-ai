@@ -6,6 +6,7 @@ from backend.core.config import Settings
 from backend.core.errors import ValidationError
 from backend.exchanges.base import ExchangeAdapter
 from backend.exchanges.binance import BinanceAdapter
+from backend.exchanges.bybit import BybitAdapter
 from backend.exchanges.http import ExchangeHttpClient
 
 
@@ -16,9 +17,13 @@ def _binance(settings: Settings) -> BinanceAdapter:
     )
 
 
+def _bybit(settings: Settings) -> BybitAdapter:
+    return BybitAdapter(ExchangeHttpClient("BYBIT", settings.BYBIT_BASE_URL))
+
+
 _FACTORIES: dict[str, Callable[[Settings], ExchangeAdapter]] = {
     "BINANCE": _binance,
-    # "BYBIT": _bybit,  # add when the Bybit adapter is implemented
+    "BYBIT": _bybit,
     # "OKX": _okx,
 }
 

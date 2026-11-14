@@ -6,6 +6,8 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- Bybit V5 adapter (spot + linear perpetuals): retCode error handling, cursor-paginated
+  instruments, newest-first klines with per-request window capping; registered in the registry.
 - Project tracking system: `PROJECT_STATUS.md`, `ROADMAP.md`, `TASK_TRACKER.md`,
   `MANUAL_ACTIONS.md`, `TECHNICAL_DECISIONS.md`, `CHANGELOG.md`, and `CLAUDE.md`
   (session protocol).
@@ -14,6 +16,7 @@ hashes refer to `main`.
   network (DNS-level); Binance spot verified live via `data-api.binance.vision`.
 
 ### Changed
+- `Candle.trade_count` is now optional (`None` when the exchange does not report it).
 - `docs/STATUS.md` now points to `PROJECT_STATUS.md` (its content moved into the new tracking files).
 
 ## 2026-11-14

@@ -14,7 +14,7 @@ the computed evidence.
 backend/
   core/         settings, logging (text/JSON, secret redaction), domain errors
   market/       exchange-neutral types: Candle, intervals, validation, gaps
-  exchanges/    ExchangeAdapter protocol, shared HTTP client, Binance adapter
+  exchanges/    ExchangeAdapter protocol, shared HTTP client, Binance + Bybit adapters
   ingestion/    paged range fetching (persistence: pending schema migration #2)
   analysis/     pure, deterministic analysis: indicators, trend, pivots,
                 divergence, patterns, risk sizing, screening

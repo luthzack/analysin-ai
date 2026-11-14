@@ -26,6 +26,7 @@ await the owner.
 | TD-15 | Prices and volumes stored as `Numeric` and handled as `Decimal` in domain code | Accepted | Exchange precision; no float rounding in storage or risk maths | Indicator maths converts to float (TD-30) |
 | TD-16 | Status/type columns: Python `StrEnum` + DB CHECK constraints, not native PG ENUM | Planned | ENUM types are awkward to migrate | Constraints must be kept in sync with the enums |
 | TD-17 | Repositories flush only; services own commits | Planned (T2.4) | Atomic multi-step operations; easier transactional tests | Callers must manage transactions |
+| TD-19 | `Candle.trade_count` is optional; `None` means "not reported" rather than `0` | Accepted | Bybit (and OKX) klines have no trade count; `0` would be false data | DB column must become nullable in migration #2 (T3.2) |
 | TD-18 | Fixed-duration intervals only (1m–12h, 1d, 1w); epoch alignment, weeks start Monday 00:00 UTC | Accepted | Matches Binance/Bybit/OKX for these intervals; avoids calendar maths | `1M` and `3d` unsupported for now |
 
 ## Testing and quality
