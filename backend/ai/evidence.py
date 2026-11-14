@@ -72,6 +72,7 @@ def build_evidence_pack(
     market_type: str,
     interval: str,
     recent_bars: int = 10,
+    extra_known_gaps: tuple[str, ...] = (),
 ) -> EvidencePack:
     """Compute every fact with the analysis engine; no free text from outside."""
     if len(series) == 0:
@@ -133,6 +134,7 @@ def build_evidence_pack(
     ]
     if last(rsi_series) is None:
         known_gaps.append("Too few candles for RSI(14).")
+    known_gaps.extend(extra_known_gaps)
 
     return EvidencePack(
         symbol=symbol, exchange=exchange, market_type=market_type, interval=interval,

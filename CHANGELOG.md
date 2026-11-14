@@ -6,6 +6,8 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- Market analysis service (`backend/services/market_analysis.py`): analysis over stored
+  candles via a `CandleReader`, closed candles only by default, gaps passed to the evidence pack.
 - Structured API errors and request IDs (`backend/api/errors.py`) for all `/api/` routes.
 - Job lifecycle policy (`backend/jobs/policy.py`): transitions, retry classification,
   backoff with jitter and `Retry-After`, lease expiry.

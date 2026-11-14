@@ -89,7 +89,8 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | T7.3 | Candlestick + double top/bottom patterns | Medium | 3 | COMPLETED | — | `tests/analysis/test_structure.py` pass | Trend-context filters (optional) |
 | T7.4 | Risk: Decimal position sizing, ATR stop, reward/risk | High | 2 | COMPLETED | — | `tests/analysis/test_risk_screening.py` pass | — |
 | T7.5 | Snapshot + screening | Medium | 2 | COMPLETED | — | `tests/analysis/test_risk_screening.py` pass | — |
-| T7.6 | Run analysis on stored candles and persist results/evidence | High | 3 | NOT STARTED | T5.3, T3.3 | — | — |
+| T7.6 | Run analysis on stored candles (closed candles only by default; gaps surfaced as warnings and evidence `known_gaps`) | High | 1 | COMPLETED | T5.2 | `backend/services/market_analysis.py` (`CandleReader` protocol); `tests/test_market_analysis_service.py` (6) pass; mutation check on closed-only filter | DB reader comes with T5.3 |
+| T7.7 | Persist analysis reports and evidence packs | High | 2 | NOT STARTED | T3.3, T7.6 | — | — |
 
 ## Phase 8 — AI interpretation
 
