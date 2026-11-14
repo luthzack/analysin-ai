@@ -1,0 +1,63 @@
+# Analysin AI
+
+Evidence-based cryptocurrency market intelligence: exchange data ingestion,
+deterministic technical analysis, and AI interpretation that is constrained to
+the computed evidence.
+
+> Status: under active development. See [docs/STATUS.md](docs/STATUS.md) for
+> what is implemented, what is verified, and what is blocked.
+
+## Architecture
+
+```
+backend/
+  core/         settings, logging (text/JSON, secret redaction), domain errors
+  market/       exchange-neutral types: Candle, intervals, validation, gaps
+  exchanges/    ExchangeAdapter protocol, shared HTTP client, Binance adapter
+  ingestion/    paged range fetching (persistence: pending schema migration #2)
+  analysis/     pure, deterministic analysis: indicators, trend, pivots,
+                divergence, patterns, risk sizing, screening
+  ai/           evidence packs, strict output schema, grounding checks,
+                provider-neutral interpretation loop
+  database/     SQLAlchemy 2.x models, session, repositories
+  main.py       FastAPI app (health endpoints)
+migrations/     Alembic (initial revision c10f029cf102 is frozen)
+tests/          unit tests + integration tests (dedicated test DB only)
+scripts/        legacy manual scripts (guarded; superseded by tests/)
+```
+
+Separation of concerns:
+
+- **Ingestion** talks to exchanges only through `ExchangeAdapter`. Adding
+  Bybit or OKX means one adapter module plus a registry entry.
+- **Analysis** is pure: no I/O, no LLM. Same input, same output.
+- **AI** only interprets an `EvidencePack` built by the analysis engine. Output
+  must cite fact IDs, may not introduce numbers absent from the evidence, and
+  may not present forecasts as certain; violations are rejected.
+- **UiPath** (planned) will use the versioned REST API only, never PostgreSQL.
+
+## Setup
+
+Requirements: Python 3.12+ (developed on 3.14), PostgreSQL 18.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-lock.txt      # exact environment
+cp .env.example .env                      # then fill in DATABASE_URL etc.
+alembic upgrade head                      # only against a database you intend to migrate
+uvicorn backend.main:app --reload
+```
+
+Configuration is read from environment variables, then `.env` (never commit it).
+`LOG_FORMAT=json` enables structured logs.
+
+## Tests and linting
+
+```bash
+pytest                      # unit tests; integration tests skip without a test DB
+pytest -m "not integration"
+ruff check .
+```
+
+Integration tests run only against a database whose name ends in `_test`,
+configured via `TEST_DATABASE_URL`. See [tests/README.md](tests/README.md).
