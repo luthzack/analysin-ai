@@ -8,6 +8,7 @@ from backend.exchanges.base import ExchangeAdapter
 from backend.exchanges.binance import BinanceAdapter
 from backend.exchanges.bybit import BybitAdapter
 from backend.exchanges.http import ExchangeHttpClient
+from backend.exchanges.okx import OkxAdapter
 
 
 def _binance(settings: Settings) -> BinanceAdapter:
@@ -21,10 +22,14 @@ def _bybit(settings: Settings) -> BybitAdapter:
     return BybitAdapter(ExchangeHttpClient("BYBIT", settings.BYBIT_BASE_URL))
 
 
+def _okx(settings: Settings) -> OkxAdapter:
+    return OkxAdapter(ExchangeHttpClient("OKX", settings.OKX_BASE_URL))
+
+
 _FACTORIES: dict[str, Callable[[Settings], ExchangeAdapter]] = {
     "BINANCE": _binance,
     "BYBIT": _bybit,
-    # "OKX": _okx,
+    "OKX": _okx,
 }
 
 

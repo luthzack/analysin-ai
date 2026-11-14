@@ -6,6 +6,8 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- OKX V5 adapter (spot + linear swaps): UTC-aligned bars, exchange-confirmed
+  `is_closed`, contract-to-base volume and lot-size conversion, exclusive cursor windows.
 - Bybit V5 adapter (spot + linear perpetuals): retCode error handling, cursor-paginated
   instruments, newest-first klines with per-request window capping; registered in the registry.
 - Project tracking system: `PROJECT_STATUS.md`, `ROADMAP.md`, `TASK_TRACKER.md`,

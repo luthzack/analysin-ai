@@ -55,7 +55,7 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | T4.2 | Binance spot adapter (exchangeInfo, klines) | Critical | 5 | COMPLETED | — | `tests/test_binance_adapter.py` pass; **live check 2026-11-14** via `data-api.binance.vision`: 5 BTCUSDT 1h candles fetched and validated, exchangeInfo OK | Default base URL decision (MA-02) |
 | T4.3 | Binance USDⓈ-M perpetual adapter | High | 3 | NEEDS VERIFICATION | MA-02 | Unit tests pass (synthetic fixtures); live: `fapi.binance.com` unreachable from this network | Live verification |
 | T4.4 | Bybit adapter (V5: spot + linear perpetuals) | Medium | 4 | NEEDS VERIFICATION | MA-02 (live) | `backend/exchanges/bybit.py`; `tests/test_bybit_adapter.py` (12) pass incl. 2,500-candle paged fetch; mutation check on window cap; `api.bybit.com` unreachable from this network | Live smoke check |
-| T4.5 | OKX adapter | Medium | 4 | NOT STARTED | — (live test: MA-02) | — | Implement with fixtures; live test blocked |
+| T4.5 | OKX adapter (V5: spot + linear swaps) | Medium | 4 | NEEDS VERIFICATION | MA-02 (live) | `backend/exchanges/okx.py`; `tests/test_okx_adapter.py` (11) pass incl. paged fetch with gap; mutation checks on exclusive cursors and swap volume; `www.okx.com` unreachable from this network | Live smoke check |
 | T4.6 | Instrument sync + explicit exchange-asset → global `Asset` mapping workflow | High | 4 | NOT STARTED | T3.1 | — | Service + tests |
 
 ## Phase 5 — Market data ingestion
