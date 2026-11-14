@@ -76,7 +76,8 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 |---|---|---|---|---|---|---|---|
 | T6.1 | Job repository + creation API (service layer) | High | 3 | NOT STARTED | T3.4 | — | — |
 | T6.2 | Worker with `FOR UPDATE SKIP LOCKED` claiming; concurrency tests | Critical | 5 | NOT STARTED | T6.1 | — | — |
-| T6.3 | Retry/backoff, failure states, lock expiry reclaim | High | 3 | NOT STARTED | T6.2 | — | — |
+| T6.3 | Job lifecycle policy: status transitions, retryable-error classification, bounded backoff with jitter, `Retry-After`, lease expiry | High | 1 | COMPLETED | — | `backend/jobs/policy.py`; `tests/test_job_policy.py` (16) pass | — |
+| T6.5 | Apply the policy in the worker/queue: persist failure decisions, reclaim expired leases | High | 2 | NOT STARTED | T6.2, T6.3 | — | — |
 | T6.4 | Scheduling (recurring sync/analysis jobs) | Medium | 3 | NOT STARTED | T6.2 | — | — |
 
 ## Phase 7 — Analysis engine

@@ -6,6 +6,8 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- Job lifecycle policy (`backend/jobs/policy.py`): transitions, retry classification,
+  backoff with jitter and `Retry-After`, lease expiry.
 - Ingestion orchestration (`backend/ingestion/sync.py`): resumable chunked backfill,
   incremental sync with reconciliation, gap repair, and the `CandleStore` persistence contract.
 - OKX V5 adapter (spot + linear swaps): UTC-aligned bars, exchange-confirmed
