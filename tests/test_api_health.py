@@ -27,6 +27,13 @@ def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
+    assert len(response.headers["X-Request-ID"]) == 32
+
+
+def test_unknown_api_route_returns_error_envelope(client):
+    response = client.get("/api/v1/does-not-exist")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
 
 
 class _FailingSession:

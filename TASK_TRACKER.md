@@ -108,7 +108,7 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 | T9.2 | Authentication with scoped service tokens (hashed, rotatable) | Critical | 4 | NOT STARTED | T3.* | `SERVICE_TOKEN` setting exists but is unused | — |
 | T9.3 | Job submission and status endpoints | High | 3 | NOT STARTED | T6.1 | — | — |
 | T9.4 | Idempotency keys | High | 3 | NOT STARTED | T9.3 | — | — |
-| T9.5 | Structured API errors (domain error → HTTP mapping) | Medium | 2 | NOT STARTED | T9.1 | — | — |
+| T9.5 | Structured API errors (domain error → HTTP mapping) + request IDs | Medium | 2 | COMPLETED | — | `backend/api/errors.py` installed in `backend/main.py`; `tests/test_api_errors.py` (15) + `tests/test_api_health.py` pass: envelope for all `/api/` errors, `X-Request-ID` propagation, no internals leaked, `Retry-After` on upstream rate limits, non-API routes unchanged | Apply `ErrorResponse` to OpenAPI docs as routes are added (T9.1) |
 | T9.6 | Rate limiting + input validation limits | Medium | 2 | NOT STARTED | T9.1 | — | — |
 
 ## Phase 10 — UiPath integration

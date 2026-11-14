@@ -6,6 +6,7 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- Structured API errors and request IDs (`backend/api/errors.py`) for all `/api/` routes.
 - Job lifecycle policy (`backend/jobs/policy.py`): transitions, retry classification,
   backoff with jitter and `Retry-After`, lease expiry.
 - Ingestion orchestration (`backend/ingestion/sync.py`): resumable chunked backfill,

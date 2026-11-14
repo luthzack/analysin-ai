@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.api.errors import install_error_handling
 from backend.core.config import get_settings
 from backend.core.logging import configure_logging
 from backend.database.dependencies import get_db
@@ -18,6 +19,7 @@ app = FastAPI(
     description="Evidence-based Crypto Market Intelligence Platform",
     version="0.1.0"
 )
+install_error_handling(app)
 
 
 @app.get("/")

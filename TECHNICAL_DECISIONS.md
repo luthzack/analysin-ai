@@ -58,6 +58,7 @@ await the owner.
 | TD-42 | Upstream error messages exclude response bodies and query strings | Accepted | Avoid leaking signatures or upstream detail | Less detail when debugging |
 | TD-43 | The application DB role stays least-privilege (no CREATEDB); admin tasks are manual | Accepted | Owner requirement | Needs manual steps (MA-01) |
 | TD-44 | AI output is rejected unless it cites valid fact IDs, uses only numbers from the evidence, and avoids certainty language | Accepted | Prevents unsupported claims being shown as fact | Numbers written as words are not detected |
+| TD-46 | One error envelope `{"error": {code, message, request_id, details}}` for all `/api/` routes; `X-Request-ID` on every response (client-supplied if valid); legacy non-API routes keep FastAPI defaults | Accepted | Stable contract for UiPath and other clients; traceable failures; preserves existing endpoints | Two error shapes exist until health endpoints move under `/api/` |
 | TD-45 | API auth via scoped, hashed, rotatable service tokens | Planned (T9.2) | UiPath and other clients need least-privilege access | Token management UI/CLI needed |
 
 ## Environment
