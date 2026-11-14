@@ -121,7 +121,7 @@ tests against a throwaway PostgreSQL 18 service on GitHub. Local runs still need
 
 ### MA-06 — Approve pushing commits to GitHub
 
-1. **Action:** Approve `git push origin main` (currently 5+ local commits not on
+1. **Action:** Approve `git push origin main` (currently 16 local commits not on
    `origin`), or push them yourself.
 2. **Why:** Off-machine backup of the work, and pushing is what triggers the new CI
    workflow (`.github/workflows/ci.yml`), which runs integration tests on a
