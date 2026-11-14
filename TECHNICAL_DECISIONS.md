@@ -21,7 +21,7 @@ await the owner.
 | TD-10 | SQLAlchemy 2.x (sync) + psycopg 3 + PostgreSQL 18 | Accepted | Existing stack; mature | Sync I/O; fine for batch ingestion and a modest API |
 | TD-11 | Initial migration `c10f029cf102` is frozen; all changes go in new migrations | Accepted | Owner requirement; reproducible history | — |
 | TD-12 | `ExchangeMarket` with explicit base, quote and settle asset FKs; candles and analyses keyed to it | Planned | A symbol does not identify an asset; one market involves two or three assets | Extra join for symbol lookups |
-| TD-13 | Closed-candle corrections overwrite in place; no revision history | Accepted | Owner decision; `retrieved_at` records the last fetch | Previous values are not recoverable |
+| TD-13 | Closed-candle corrections overwrite in place; no revision history; unchanged rows are not rewritten | Accepted | Owner decision; avoids write amplification | `retrieved_at` records when values last *changed*, not the last fetch; previous values are not recoverable |
 | TD-14 | `is_closed` never regresses (closed wins on dedupe and upsert) | Accepted (dedupe) / Planned (upsert, T2.5) | A stale snapshot must not reopen a finished candle | A wrongly closed candle needs an explicit correction |
 | TD-15 | Prices and volumes stored as `Numeric` and handled as `Decimal` in domain code | Accepted | Exchange precision; no float rounding in storage or risk maths | Indicator maths converts to float (TD-30) |
 | TD-16 | Status/type columns: Python `StrEnum` + DB CHECK constraints, not native PG ENUM | Planned | ENUM types are awkward to migrate | Constraints must be kept in sync with the enums |

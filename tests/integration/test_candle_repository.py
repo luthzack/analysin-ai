@@ -107,21 +107,41 @@ def test_identity_isolates_exchanges_and_market_types(db_session):
     assert binance_spot.close == Decimal("105")
 
 
-# --- Known defects from audit finding H5 (scheduled for Phase 2) -----------
-# strict=True: these start failing the suite once the defect is fixed, so the
-# marker must then be removed.
+# --- Upsert correctness (audit finding H5, fixed in T2.5) --------------------
 
 
-@pytest.mark.xfail(strict=True, reason="H5: intra-batch duplicate keys raise CardinalityViolation")
 def test_duplicate_keys_within_one_batch(db_session):
     upsert_candles(db_session, [make_candle(T0, close="105"), make_candle(T0, close="106")])
     [candle] = fetch(db_session)
     assert candle.close == Decimal("106")
 
 
-@pytest.mark.xfail(strict=True, reason="H5: stale open snapshot can reopen a closed candle")
 def test_closed_candle_is_not_reopened(db_session):
     upsert_candles(db_session, [make_candle(T0, is_closed=True)])
-    upsert_candles(db_session, [make_candle(T0, is_closed=False)])
+    upsert_candles(db_session, [make_candle(T0, is_closed=False, close="99")])
     [candle] = fetch(db_session)
     assert candle.is_closed is True
+    assert candle.close == Decimal("105")  # open snapshot did not overwrite values
+
+
+def test_open_candle_is_closed_and_closed_candle_can_be_corrected(db_session):
+    upsert_candles(db_session, [make_candle(T0, is_closed=False, close="101")])
+    assert upsert_candles(db_session, [make_candle(T0, is_closed=True, close="102")]) == 1
+    assert upsert_candles(db_session, [make_candle(T0, is_closed=True, close="103")]) == 1
+    [candle] = fetch(db_session)
+    assert candle.is_closed is True and candle.close == Decimal("103")
+
+
+def test_rowcount_counts_only_inserted_or_changed_rows(db_session):
+    batch = [make_candle(T0 + timedelta(minutes=m)) for m in range(3)]
+    assert upsert_candles(db_session, batch) == 3
+    assert upsert_candles(db_session, batch) == 0  # identical data: no-op
+    batch[1] = make_candle(T0 + timedelta(minutes=1), close="109")
+    assert upsert_candles(db_session, batch) == 1
+
+
+def test_large_batch_beyond_parameter_limit(db_session):
+    n = 10_000  # 140,000 parameters if sent as one statement
+    batch = [make_candle(T0 + timedelta(minutes=m)) for m in range(n)]
+    assert upsert_candles(db_session, batch) == n
+    assert len(fetch(db_session)) == n

@@ -19,6 +19,11 @@ hashes refer to `main`.
 - Environment audit findings: exchange API domains are unreachable on the current
   network (DNS-level); Binance spot verified live via `data-api.binance.vision`.
 
+### Fixed
+- `upsert_candles`: de-duplicates rows within a batch, writes in 1,000-row chunks (no
+  bind-parameter overflow), never lets an open snapshot overwrite a closed candle, skips
+  unchanged rows, and returns the database rowcount (pending integration run).
+
 ### Changed
 - Settings and the DB engine are created lazily; `.env` is resolved from the project root;
   DB sessions use UTC (previously the server default, `Asia/Bangkok`).

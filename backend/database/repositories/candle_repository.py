@@ -1,47 +1,87 @@
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.database.models.market_candle import MarketCandle
 
 
+IDENTITY_COLUMNS = ("exchange", "market_type", "symbol", "interval", "open_time")
+VALUE_COLUMNS = (
+    "close_time", "open", "high", "low", "close",
+    "base_volume", "quote_volume", "trade_count", "is_closed",
+)
+REQUIRED_COLUMNS = IDENTITY_COLUMNS + VALUE_COLUMNS
+
+# PostgreSQL allows at most 65,535 bind parameters per statement; with 14
+# columns per row, 1,000 rows (14,000 parameters) stays far below that.
+UPSERT_CHUNK_ROWS = 1_000
+
+
+def dedupe_candle_rows(candles: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Collapse rows with the same identity: a closed row beats an open one,
+    otherwise the later row wins. Required because one INSERT ... ON CONFLICT
+    statement cannot touch the same row twice."""
+    chosen: dict[tuple, Mapping[str, Any]] = {}
+    for row in candles:
+        missing = [c for c in REQUIRED_COLUMNS if c not in row]
+        if missing:
+            raise ValueError(f"Candle row missing columns: {', '.join(missing)}")
+        key = tuple(row[c] for c in IDENTITY_COLUMNS)
+        current = chosen.get(key)
+        if current is None or row["is_closed"] or not current["is_closed"]:
+            chosen[key] = row
+    return list(chosen.values())
+
+
+def build_upsert_statement(rows: Sequence[Mapping[str, Any]]):
+    """INSERT ... ON CONFLICT DO UPDATE that
+
+    - overwrites an existing candle with corrected values (closed candles may
+      be corrected by newer closed data);
+    - never lets an open snapshot overwrite a stored closed candle;
+    - skips rows whose values are unchanged, so the statement's rowcount is
+      the number of rows actually inserted or changed.
+
+    `retrieved_at` therefore records when the stored values last changed.
+    """
+    statement = insert(MarketCandle).values([{c: r[c] for c in REQUIRED_COLUMNS} for r in rows])
+    excluded = statement.excluded
+    table = MarketCandle.__table__.c
+
+    stored_closed_incoming_open = and_(table.is_closed.is_(True), excluded.is_closed.is_(False))
+    values_changed = tuple_(*(table[c] for c in VALUE_COLUMNS)).is_distinct_from(
+        tuple_(*(excluded[c] for c in VALUE_COLUMNS))
+    )
+    return statement.on_conflict_do_update(
+        constraint="uq_market_candle_identity",
+        set_={**{c: excluded[c] for c in VALUE_COLUMNS}, "retrieved_at": func.now()},
+        where=and_(not_(stored_closed_incoming_open), values_changed),
+    )
+
+
 def upsert_candles(
     db: Session,
     candles: Sequence[Mapping[str, Any]],
 ) -> int:
-    """
-    Insert multiple candles.
-    Update existing candles when their unique identity already exists.
-    """
+    """Insert or correct candles; return the number of rows inserted or changed.
 
-    if not candles:
+    Rows are de-duplicated by identity and written in chunks within the
+    caller's session; the transaction is committed once at the end.
+    """
+    rows = dedupe_candle_rows(candles)
+    if not rows:
         return 0
 
-    statement = insert(MarketCandle).values(list(candles))
-
-    statement = statement.on_conflict_do_update(
-        constraint="uq_market_candle_identity",
-        set_={
-            "close_time": statement.excluded.close_time,
-            "open": statement.excluded.open,
-            "high": statement.excluded.high,
-            "low": statement.excluded.low,
-            "close": statement.excluded.close,
-            "base_volume": statement.excluded.base_volume,
-            "quote_volume": statement.excluded.quote_volume,
-            "trade_count": statement.excluded.trade_count,
-            "is_closed": statement.excluded.is_closed,
-            "retrieved_at": func.now(),
-        },
-    )
-
+    affected = 0
     try:
-        db.execute(statement)
+        for i in range(0, len(rows), UPSERT_CHUNK_ROWS):
+            result = db.execute(build_upsert_statement(rows[i : i + UPSERT_CHUNK_ROWS]))
+            affected += result.rowcount
         db.commit()
-        return len(candles)
+        return affected
     except Exception:
         db.rollback()
         raise
