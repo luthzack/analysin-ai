@@ -64,10 +64,11 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 |---|---|---|---|---|---|---|---|
 | T5.1 | Interval alignment, UTC enforcement, candle validation, closed-wins dedupe, gap detection | Critical | 3 | COMPLETED | — | `backend/market/`; `tests/test_market_intervals_candles.py` pass; mutation check caught regressions | — |
 | T5.2 | Paged range fetching over any adapter | High | 3 | COMPLETED | T4.1 | `backend/ingestion/fetching.py`; `tests/test_ingestion_fetching.py` (7) pass | — |
-| T5.3 | Persist fetched candles (via fixed upsert) | Critical | 3 | NOT STARTED | T2.5, T3.2 | — | — |
-| T5.4 | Historical backfill service (resumable) | High | 4 | NOT STARTED | T5.3 | — | — |
-| T5.5 | Incremental sync + reconciliation of recently closed candles | High | 4 | NOT STARTED | T5.3 | — | — |
-| T5.6 | Gap detection against stored data + repair | Medium | 2 | NOT STARTED | T5.3 | — | — |
+| T5.3 | PostgreSQL `CandleStore` implementing the store contract (closed never reopens, idempotent, true rowcount) | Critical | 3 | NOT STARTED | T2.5, T3.2 | Contract defined in `backend/ingestion/sync.py`; executable spec `MemoryCandleStore` in `tests/test_ingestion_sync.py` | Implement + run the same scenarios on the test DB |
+| T5.4 | Backfill orchestration: resumable, chunked writes, never past the current candle (storage-agnostic) | High | 2 | COMPLETED | T5.2 | `backfill()` in `backend/ingestion/sync.py`; `tests/test_ingestion_sync.py` pass; mutation check on resume logic | — |
+| T5.5 | Incremental sync with reconciliation of recent candles (closes open candles, picks up corrections) | High | 2 | COMPLETED | T5.2 | `sync_latest()`; tests pass; mutation check on the reconcile window | — |
+| T5.6 | Gap repair: fetch only missing stored ranges; report gaps the exchange cannot fill | Medium | 1 | COMPLETED | T5.2 | `repair_gaps()`; tests pass | — |
+| T5.7 | End-to-end ingestion persisted and verified on the test DB (backfill → sync → repair) | Critical | 5 | NOT STARTED | T5.3, T1.5 | — | Integration tests |
 
 ## Phase 6 — Background job processing
 

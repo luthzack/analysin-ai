@@ -6,6 +6,8 @@ hashes refer to `main`.
 ## [Unreleased]
 
 ### Added
+- Ingestion orchestration (`backend/ingestion/sync.py`): resumable chunked backfill,
+  incremental sync with reconciliation, gap repair, and the `CandleStore` persistence contract.
 - OKX V5 adapter (spot + linear swaps): UTC-aligned bars, exchange-confirmed
   `is_closed`, contract-to-base volume and lot-size conversion, exclusive cursor windows.
 - Bybit V5 adapter (spot + linear perpetuals): retCode error handling, cursor-paginated
