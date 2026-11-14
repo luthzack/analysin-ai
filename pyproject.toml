@@ -15,7 +15,6 @@ dependencies = [
     "pydantic>=2",
     "pydantic-settings>=2",
     "httpx",
-    "tenacity",
 ]
 
 [project.optional-dependencies]
