@@ -1,4 +1,8 @@
+"""Asset repository.
 
+Repositories never commit or roll back: they flush within the caller's
+transaction. Callers own the unit of work (see backend.database.unit_of_work).
+"""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,14 +21,10 @@ def create_asset(
         coingecko_id=coingecko_id,
     )
 
-    try:
-        db.add(asset)
-        db.commit()
-        db.refresh(asset)
-        return asset
-    except Exception:
-        db.rollback()
-        raise
+    db.add(asset)
+    db.flush()
+    db.refresh(asset)  # load server defaults (created_at, is_active)
+    return asset
 
 
 def get_asset_by_id(db: Session, asset_id: int) -> Asset | None:
@@ -73,13 +73,9 @@ def update_asset(
 
         setattr(asset, field, value)
 
-    try:
-        db.commit()
-        db.refresh(asset)
-        return asset
-    except Exception:
-        db.rollback()
-        raise
+    db.flush()
+    db.refresh(asset)
+    return asset
 
 
 def deactivate_asset(db: Session, asset_id: int) -> Asset | None:
@@ -88,11 +84,7 @@ def deactivate_asset(db: Session, asset_id: int) -> Asset | None:
     if asset is None:
         return None
 
-    try:
-        asset.is_active = False
-        db.commit()
-        db.refresh(asset)
-        return asset
-    except Exception:
-        db.rollback()
-        raise
+    asset.is_active = False
+    db.flush()
+    db.refresh(asset)
+    return asset

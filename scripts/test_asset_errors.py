@@ -46,6 +46,7 @@ try:
             print("FAIL: Duplicate asset was accepted")
 
         except IntegrityError:
+            db.rollback()  # repositories no longer roll back for the caller
             print("PASS: Duplicate CoinGecko ID rejected")
 
     # Test 3: Non-existent asset

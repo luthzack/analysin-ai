@@ -58,5 +58,7 @@ try:
     deactivated = deactivate_asset(db, asset.id)
     print("DEACTIVATE:", deactivated.is_active)
 
+    db.commit()  # repositories no longer commit; the caller owns the transaction
+
 finally:
     db.close()

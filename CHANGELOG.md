@@ -28,6 +28,8 @@ hashes refer to `main`.
   unchanged rows, and returns the database rowcount (pending integration run).
 
 ### Changed
+- Repositories no longer commit or roll back; callers group writes with
+  `backend.database.unit_of_work.transaction()` (one commit per unit of work).
 - Settings and the DB engine are created lazily; `.env` is resolved from the project root;
   DB sessions use UTC (previously the server default, `Asia/Bangkok`).
 - `Candle.trade_count` is now optional (`None` when the exchange does not report it).

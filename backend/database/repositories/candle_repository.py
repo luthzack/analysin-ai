@@ -69,22 +69,17 @@ def upsert_candles(
     """Insert or correct candles; return the number of rows inserted or changed.
 
     Rows are de-duplicated by identity and written in chunks within the
-    caller's session; the transaction is committed once at the end.
+    caller's transaction. Does not commit: the caller owns the unit of work.
     """
     rows = dedupe_candle_rows(candles)
     if not rows:
         return 0
 
     affected = 0
-    try:
-        for i in range(0, len(rows), UPSERT_CHUNK_ROWS):
-            result = db.execute(build_upsert_statement(rows[i : i + UPSERT_CHUNK_ROWS]))
-            affected += result.rowcount
-        db.commit()
-        return affected
-    except Exception:
-        db.rollback()
-        raise
+    for i in range(0, len(rows), UPSERT_CHUNK_ROWS):
+        result = db.execute(build_upsert_statement(rows[i : i + UPSERT_CHUNK_ROWS]))
+        affected += result.rowcount
+    return affected
 
 
 def get_candles(

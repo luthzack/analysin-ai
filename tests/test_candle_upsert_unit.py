@@ -68,13 +68,13 @@ def test_missing_columns_rejected():
         dedupe_candle_rows([bad])
 
 
-def test_large_batch_is_chunked_and_committed_once():
+def test_large_batch_is_chunked_without_committing():
     session = FakeSession()
     n = UPSERT_CHUNK_ROWS * 2 + 500
     affected = upsert_candles(session, [row(i) for i in range(n)])
     assert len(session.statements) == 3
     assert affected == n  # sum of per-statement rowcounts
-    assert session.commits == 1 and session.rollbacks == 0
+    assert session.commits == 0 and session.rollbacks == 0  # caller owns the transaction
     params = len(session.statements[0].compile(dialect=postgresql.dialect()).params)
     assert params < 65_535
 
@@ -90,7 +90,7 @@ def test_empty_batch_touches_nothing():
     assert session.statements == [] and session.commits == 0
 
 
-def test_failure_rolls_back():
+def test_failure_propagates_to_caller_without_rollback():
     class Boom(FakeSession):
         def execute(self, statement):
             raise RuntimeError("db down")
@@ -98,7 +98,7 @@ def test_failure_rolls_back():
     session = Boom()
     with pytest.raises(RuntimeError):
         upsert_candles(session, [row(0)])
-    assert session.rollbacks == 1 and session.commits == 0
+    assert session.rollbacks == 0 and session.commits == 0
 
 
 def test_statement_guards_closed_candles_and_skips_noops():

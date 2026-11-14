@@ -39,10 +39,12 @@ def test_missing_asset_returns_none(db_session):
 def test_duplicate_coingecko_id_rejected_and_session_usable(db_session):
     create_asset(db_session, symbol="BTC", name="Bitcoin", coingecko_id="bitcoin")
 
+    # Probing a constraint inside a larger unit of work: isolate it in a SAVEPOINT.
     with pytest.raises(IntegrityError):
-        create_asset(db_session, symbol="BTC", name="Duplicate", coingecko_id="bitcoin")
+        with db_session.begin_nested():
+            create_asset(db_session, symbol="BTC", name="Duplicate", coingecko_id="bitcoin")
 
-    # The repository rolled back; the session must remain usable.
+    # Only the savepoint was rolled back; earlier work and the session survive.
     assert get_asset_by_coingecko_id(db_session, "bitcoin").name == "Bitcoin"
 
 
