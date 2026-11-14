@@ -1,0 +1,32 @@
+[project]
+name = "analysin-ai"
+version = "0.1.0"
+description = "Evidence-based crypto market intelligence platform"
+requires-python = ">=3.12"
+
+# Direct runtime dependencies only. Exact versions of the full environment
+# (including transitive packages) are pinned in requirements-lock.txt.
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "SQLAlchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "alembic",
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "httpx",
+    "tenacity",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: requires the dedicated test database (TEST_DATABASE_URL)",
+]

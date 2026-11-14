@@ -1,0 +1,68 @@
+"""Test configuration.
+
+IMPORTANT: this module redirects DATABASE_URL *before* any backend module is
+imported, because backend.core.config and backend.database.connection read
+settings at import time. Environment variables take precedence over .env in
+pydantic-settings, so the development database can never be used by tests.
+"""
+
+import os
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from _db_guard import UNREACHABLE_DATABASE_URL, validate_test_database_url
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_dotenv = dotenv_values(PROJECT_ROOT / ".env")
+
+_dev_url = os.environ.get("DATABASE_URL") or _dotenv.get("DATABASE_URL")
+_test_url = os.environ.get("TEST_DATABASE_URL") or _dotenv.get("TEST_DATABASE_URL")
+
+if _test_url:
+    # Raises (aborting the run) if the URL is not clearly a test database.
+    os.environ["DATABASE_URL"] = validate_test_database_url(_test_url, _dev_url)
+else:
+    os.environ["DATABASE_URL"] = UNREACHABLE_DATABASE_URL
+
+# Backend imports must come after DATABASE_URL has been redirected.
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from backend.database.connection import engine  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def migrated_engine():
+    """Engine for the test database, upgraded to the latest Alembic revision."""
+    if not _test_url:
+        pytest.skip("TEST_DATABASE_URL is not configured (see tests/README.md)")
+
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    command.upgrade(config, "head")
+    return engine
+
+
+@pytest.fixture
+def db_session(migrated_engine):
+    """Session whose work is rolled back after each test.
+
+    Repositories currently call commit()/rollback() themselves. With
+    join_transaction_mode="create_savepoint", those calls operate on a
+    SAVEPOINT inside an outer transaction that is always rolled back here.
+    """
+    connection = migrated_engine.connect()
+    outer = connection.begin()
+    session = Session(
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+        autoflush=False,
+    )
+    try:
+        yield session
+    finally:
+        session.close()
+        outer.rollback()
+        connection.close()
