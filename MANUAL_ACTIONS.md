@@ -16,7 +16,7 @@ the resulting setup is documented in [tests/README.md](tests/README.md#test-data
 | MA-03 | Choose the LLM provider and supply an API key | High | **Yes**: T8.2, T8.4 | OPEN |
 | MA-04 | Decide whether jobs may exist without an Analysis | High | **Yes**: T3.4, Phase 6 | OPEN |
 | MA-06 | Approve pushing commits to GitHub (enables CI) | High | Partly: T1.6 verification | OPEN |
-| MA-05 | Approve applying migration #2 to the dev database | High | Later (after T3.5) | NOT YET ACTIONABLE |
+| MA-05 | Approve applying pending migrations to the dev database | High | Only before ingesting into the dev DB | ACTIONABLE for `d9b9a0043a96`; Phase 3 migration after T3.5 |
 | MA-07 | Decide the deployment target | Medium | Later (deployment readiness) | OPEN |
 | MA-08 | Provide UiPath environment access | Medium | Later (T10.3) | NOT YET ACTIONABLE |
 | MA-09 | Manual acceptance testing | Medium | Later (each user-facing release) | NOT YET ACTIONABLE |
@@ -84,10 +84,13 @@ Optional improvements: OP-01 to OP-06 (below).
 7. **Blocks:** T3.4 and all of Phase 6.
 8. **Status:** OPEN.
 
-### MA-05 — Approve applying migration #2 to the dev database
+### MA-05 — Approve applying pending migrations to the dev database
 
-1. **Action:** After migration #2 is verified on the test database (T3.5), approve
-   applying it to `marketmind`.
+1. **Action:** Approve applying verified migrations to `marketmind`:
+   - revision `d9b9a0043a96` (`market_candles.trade_count` nullable; verified on
+     `analysin_test` 2026-11-15, T5.3). Needed before Bybit/OKX candles can be stored in the
+     dev DB; its downgrade refuses while NULL trade counts exist;
+   - the Phase 3 schema migration, after it is verified on the test database (T3.5).
 2. **Why:** Schema changes to the development database need explicit approval.
    Claude will take a fresh `pg_dump` first.
 3. **Steps:** Review the migration summary Claude provides, then reply "approve".
@@ -95,7 +98,8 @@ Optional improvements: OP-01 to OP-06 (below).
 5. **Permissions:** None.
 6. **Priority:** High (when reached).
 7. **Blocks:** T3.6 and everything that writes real data.
-8. **Status:** NOT YET ACTIONABLE (needs T3.5; the test database now exists).
+8. **Status:** ACTIONABLE for `d9b9a0043a96` (no urgency until ingestion writes to the dev DB);
+   the Phase 3 migration is NOT YET ACTIONABLE (needs T3.5).
 
 ### MA-06 — Approve pushing commits to GitHub
 

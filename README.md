@@ -15,7 +15,8 @@ backend/
   core/         settings, logging (text/JSON, secret redaction), domain errors
   market/       exchange-neutral types: Candle, intervals, validation, gaps
   exchanges/    ExchangeAdapter protocol, shared HTTP client, Binance + Bybit adapters
-  ingestion/    paged range fetching (persistence: pending schema migration #2)
+  ingestion/    paged range fetching, backfill, sync, gap repair (PostgreSQL store:
+                backend/database/candle_store.py)
   analysis/     pure, deterministic analysis: indicators, trend, pivots,
                 divergence, patterns, risk sizing, screening
   ai/           evidence packs, strict output schema, grounding checks,

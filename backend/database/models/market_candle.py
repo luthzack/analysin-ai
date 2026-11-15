@@ -104,10 +104,10 @@ class MarketCandle(Base):
         nullable=False,
     )
 
-    trade_count: Mapped[int] = mapped_column(
+    # NULL: the exchange does not report a trade count (Bybit, OKX); never 0 (TD-19).
+    trade_count: Mapped[int | None] = mapped_column(
         BigInteger,
-        nullable=False,
-        default=0,
+        nullable=True,
     )
 
     is_closed: Mapped[bool] = mapped_column(

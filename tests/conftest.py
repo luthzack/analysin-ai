@@ -46,23 +46,44 @@ def migrated_engine():
 
 
 @pytest.fixture
-def db_session(migrated_engine):
-    """Session whose work is rolled back after each test.
-
-    Repositories currently call commit()/rollback() themselves. With
-    join_transaction_mode="create_savepoint", those calls operate on a
-    SAVEPOINT inside an outer transaction that is always rolled back here.
-    """
+def db_connection(migrated_engine):
+    """Connection holding the outer transaction that is always rolled back."""
     connection = migrated_engine.connect()
     outer = connection.begin()
-    session = Session(
-        bind=connection,
-        join_transaction_mode="create_savepoint",
-        autoflush=False,
-    )
+    try:
+        yield connection
+    finally:
+        outer.rollback()
+        connection.close()
+
+
+def _savepoint_session(connection):
+    # commit()/rollback() on this session operate on a SAVEPOINT inside the
+    # outer transaction of `db_connection`, never on the outer transaction.
+    return Session(bind=connection, join_transaction_mode="create_savepoint", autoflush=False)
+
+
+@pytest.fixture
+def db_session(db_connection):
+    """Session whose work is rolled back after each test.
+
+    Repositories never commit; callers do via transaction(). With
+    join_transaction_mode="create_savepoint", those commits operate on a
+    SAVEPOINT inside an outer transaction that is always rolled back.
+    """
+    session = _savepoint_session(db_connection)
     try:
         yield session
     finally:
         session.close()
-        outer.rollback()
-        connection.close()
+
+
+@pytest.fixture
+def db_session_factory(db_connection):
+    """Session factory for code that owns its sessions (e.g. PostgresCandleStore).
+
+    Every session shares the connection and outer transaction of `db_session`,
+    so committed work is visible across sessions within the test and is rolled
+    back afterwards.
+    """
+    return lambda: _savepoint_session(db_connection)

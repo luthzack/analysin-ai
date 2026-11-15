@@ -1,7 +1,8 @@
 """Run the deterministic analysis engine on stored candles.
 
-Reads candles through a CandleReader (the PostgreSQL store implements it in
-T5.3), analyses closed candles only by default, and surfaces data gaps both as
+Reads candles through a CandleReader (PostgreSQL: `PostgresCandleReader` in
+backend/database/candle_store.py), analyses closed candles only by default
+(historical `until` is a point-in-time cutoff, TD-52), and surfaces data gaps both as
 warnings and as known gaps in the evidence pack, so the AI layer never treats
 incomplete data as complete. Persisting the report is a separate step (T7.7).
 """
@@ -41,7 +42,12 @@ class CandleReader(Protocol):
     def recent_candles(
         self, market: MarketRef, interval: str, limit: int, until: datetime | None = None
     ) -> Sequence[Candle]:
-        """Up to `limit` most recent candles with open_time <= until, oldest first."""
+        """Up to `limit` most recent candles, oldest first.
+
+        With `until`, only candles whose interval has ended by then are eligible
+        (open_time + interval <= until): a point-in-time cutoff with no look-ahead.
+        Without `until`, the most recent stored candles, open ones included.
+        """
         ...
 
 

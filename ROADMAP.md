@@ -27,7 +27,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 
 ## Phase 3 — Database architecture
 - **Objectives:** Model exchange instruments explicitly and map them to global assets.
-- **Deliverables:** Migration #2 (the initial migration stays frozen):
+- **Deliverables:** Migration #3, after `d9b9a0043a96` (`trade_count` nullable, done in T5.3); earlier revisions stay frozen:
   - `exchange_markets` (base/quote/settle assets, tick/step/contract size)
   - candles and analyses re-keyed to `exchange_markets`
   - CHECK constraints and FK indexes
@@ -48,7 +48,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** Validation, gap detection, paged fetch; persistence; resumable backfill; incremental sync with reconciliation of recently closed candles.
 - **Acceptance criteria:** Backfill is idempotent (re-run gives the same row count); gaps are reported, not hidden; rate limits respected; timestamps aligned in UTC.
 - **Dependencies:** Phases 3–4.
-- **Status:** PARTIAL. Validation and gap detection (T5.1), paged fetching (T5.2), backfill (T5.4), incremental sync (T5.5) and gap repair (T5.6) done at unit level; the PostgreSQL `CandleStore` (T5.3) and end-to-end ingestion on the test DB (T5.7) not started.
+- **Status:** PARTIAL. Validation and gap detection (T5.1), paged fetching (T5.2), backfill (T5.4), incremental sync (T5.5) and gap repair (T5.6) done at unit level; PostgreSQL `CandleStore`/`CandleReader` (T5.3) done and verified on `analysin_test` (revision `d9b9a0043a96`); end-to-end ingestion with real adapters on the test DB (T5.7) not started.
 
 ## Phase 6 — Background job processing
 - **Objectives:** Reliable asynchronous execution of ingestion and analysis.

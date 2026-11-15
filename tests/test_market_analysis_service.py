@@ -28,7 +28,8 @@ class Reader:
 
     def recent_candles(self, market, interval, limit, until=None):
         self.calls.append((market, interval, limit, until))
-        rows = [c for c in self.candles if until is None or c.open_time <= until]
+        # contract: only candles whose interval has ended by `until` (no look-ahead)
+        rows = [c for c in self.candles if until is None or c.open_time + H <= until]
         return rows[-limit:]
 
 
@@ -74,7 +75,16 @@ def test_short_history_warned():
 def test_until_bounds_the_analysis():
     reader = Reader(uptrend())
     report = analyze_market(reader, MARKET, "1h", until=T0 + 79 * H)
-    assert report.as_of == T0 + 80 * H
+    # the 79h candle ends at 80h, after `until`, so the last eligible one is 78h
+    assert report.as_of == T0 + 79 * H
+
+
+def test_until_excludes_candle_not_ended_even_with_include_open():
+    rows = uptrend(n=80) + [candle(80, 200.0, closed=False)]
+    report = analyze_market(Reader(rows), MARKET, "1h", include_open=True,
+                            until=T0 + 80 * H + timedelta(minutes=30))
+    assert report.as_of == T0 + 80 * H  # the 80h candle (open, ends 81h) is excluded
+    assert not any("still open" in w for w in report.warnings)
 
 
 def test_no_closed_candles_rejected():

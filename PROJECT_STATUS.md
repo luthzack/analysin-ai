@@ -1,15 +1,15 @@
 # Project Status — Analysin AI
 
-**Last audit:** 2026-11-15 (MA-01 test database + integration verification) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
+**Last audit:** 2026-11-15 (T5.3 PostgreSQL candle store and reader) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
 
 ## Dashboard
 
 | Measure | Value | Basis |
 |---|---|---|
-| **Overall progress (verified)** | **45%** (75 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
-| Implementation (code exists, incl. unverified) | 53% (89 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **377 tests pass, 0 skipped** · 35 integration tests run on `analysin_test`; dev DB write counters unchanged by a run | `pytest` (2026-11-15): 377 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 35 passed; ruff clean |
-| Integration (end-to-end pipeline) | **0%** | Repositories are verified on PostgreSQL, but ingestion and analysis still connect only through protocols (`CandleStore`, `CandleReader`) with no PostgreSQL implementation (T5.3), so nothing is ingested into the DB yet |
+| **Overall progress (verified)** | **47%** (78 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
+| Implementation (code exists, incl. unverified) | 55% (92 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
+| Testing | **472 tests pass, 0 skipped** · 63 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01) | `pytest` (2026-11-15): 472 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 63 passed; ruff clean |
+| Integration (end-to-end pipeline) | **Started** (not weighted) | Ingestion (backfill → repair → sync) persists through `PostgresCandleStore` and analysis reads through `PostgresCandleReader`, verified on `analysin_test` with a fake exchange. Not yet run with real adapters end to end (T5.7), against a live exchange (MA-02), or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05) |
 | Deployment readiness | **0%** | No deployment target, CI never run, API auth not implemented |
 
 Progress formula: Σ weights of COMPLETED tasks ÷ Σ all task weights. Unverified,
@@ -21,7 +21,9 @@ blocked, skipped or documentation-only work counts as 0.
   corrected figure was 31.1% (52/167). Fixed and re-verified by regression tests: 34.1% (57/167).
 - 2026-11-15: MA-01 done. The first run on the test DB found a T2.5 defect (SQLAlchemy 2.1
   reports `rowcount = -1` for INSERT unless `preserve_rowcount` is set; 4 of 35 integration tests
-  failed). Fixed; all 35 pass. T1.2–T1.5, T2.4, T2.5 promoted: **44.9%** (75/167).
+  failed). Fixed; all 35 pass. T1.2–T1.5, T2.4, T2.5 promoted: 44.9% (75/167).
+- 2026-11-15: T5.3 completed (PostgreSQL candle store and reader, revision `d9b9a0043a96`):
+  **46.7%** (78/167).
 
 ### Verification levels (ingestion and exchanges)
 
@@ -31,11 +33,12 @@ blocked, skipped or documentation-only work counts as 0.
 | Binance adapter (USDⓈ-M) | ✅ | ✅ | n/a | ❌ unreachable (MA-02) |
 | Bybit / OKX adapters | ✅ | ✅ (synthetic fixtures) | n/a | ❌ unreachable (MA-02) |
 | Paging (`fetch_candle_range`) + adapter page normalisation | ✅ | ✅ incl. B2/B3 regressions, duplicate/out-of-range pages | n/a | ❌ (FIXED_WINDOW semantics of Bybit/OKX unconfirmed live) |
-| Backfill / sync / repair | ✅ | ✅ incl. B1/B3 regressions, argument validation, repair capped at now | ❌ (no DB store yet: T5.3, T5.7) | ❌ |
+| Backfill / sync / repair | ✅ | ✅ incl. B1/B3 regressions, argument validation, repair capped at now | ✅ via `PostgresCandleStore` with a fake exchange: parity with `MemoryCandleStore`, interrupted-backfill resume, 2026-11-15 (real-adapter end-to-end: T5.7) | ❌ |
 | Candle upsert (T2.5) | ✅ | ✅ (compiled SQL) | ✅ 14 tests on `analysin_test` (10k rows, closed→open guard, true rowcount), 2026-11-15 | n/a |
 | Transactions / unit of work (T2.4) | ✅ | ✅ | ✅ atomicity tests on `analysin_test`, 2026-11-15 | n/a |
-| Migrations (initial revision) | ✅ | — | ✅ empty DB → head, no model drift, 2026-11-15 | n/a |
-| Analysis service + staleness | ✅ | ✅ | ❌ (no DB reader yet) | n/a |
+| Migrations (`c10f029cf102` → `d9b9a0043a96`) | ✅ | ✅ downgrade guard (fake `op`) | ✅ empty DB → head, no model drift, 2026-11-15; downgrade not run on a DB | n/a |
+| Candle store / reader (T5.3) | ✅ | ✅ validation + representability before I/O | ✅ 28 tests on `analysin_test`, 2026-11-15 | n/a |
+| Analysis service + staleness | ✅ | ✅ | ✅ on stored candles via `PostgresCandleReader` (point-in-time `until`), 2026-11-15 | n/a |
 
 ## Current phase
 
@@ -53,7 +56,7 @@ MA-04 decision). 4 tasks (weight 14) are implemented and await verification: T1.
 | 2 Backend reliability | 100% | — | Complete; verified on PostgreSQL |
 | 3 Database architecture | 0% | — | Not started; unblocked (T3.4 needs MA-04) |
 | 4 Exchange integration | 40% | +11 (T4.3–T4.5) | Binance spot live-checked; Binance futures, Bybit, OKX fixture-tested (live blocked: MA-02) |
-| 5 Market data ingestion | 58% | — | Orchestration done (B1–B3 fixed, hardened); PostgreSQL store pending (T5.3, T5.7) |
+| 5 Market data ingestion | 74% | — | Orchestration and PostgreSQL store/reader done (T5.3); end-to-end with real adapters pending (T5.7) |
 | 6 Background jobs | 7% | — | Lifecycle policy done; queue/worker need Phase 3 |
 | 7 Analysis engine | 89% | — | Done except persistence (T7.7) |
 | 8 AI interpretation | 38% | — | Core done; provider blocked (MA-03) |
@@ -64,7 +67,9 @@ MA-04 decision). 4 tasks (weight 14) are implemented and await verification: T1.
 
 Ingestion hardening (committed by the owner) · MA-01 test database (owner) and
 `TEST_DATABASE_URL` · T1.2 integration tests verified · T1.3/T1.4/T1.5 test DB set up and green ·
-T2.4 transaction ownership verified · T2.5 upsert verified after the `preserve_rowcount` fix.
+T2.4 transaction ownership verified · T2.5 upsert verified after the `preserve_rowcount` fix ·
+T5.3 PostgreSQL candle store and reader, revision `d9b9a0043a96` (`trade_count` nullable),
+point-in-time historical `until` (TD-52).
 
 ## Active tasks
 
@@ -78,7 +83,6 @@ None in progress.
 | T8.2, T8.4 | MA-03 |
 | Live verification of T4.3, T4.4, T4.5 | MA-02 |
 | T1.6 verification | MA-06 |
-| T5.3 storing Bybit candles | `trade_count` nullability (planned in T3.2) |
 
 ## Critical issues
 
@@ -86,8 +90,9 @@ None in progress.
    (via `data-api.binance.vision`).
 2. **Unpushed work (MA-06).** Local commits exist only on this machine
    (`git log origin/main..HEAD` shows the current list).
-3. **`trade_count` is `NOT NULL` in the schema** but `None` for Bybit candles; must be resolved
-   before T5.3 can store Bybit data.
+3. **Dev DB schema is behind.** `marketmind` is at `c10f029cf102`; revision `d9b9a0043a96`
+   (`trade_count` nullable) is verified on `analysin_test` only. Ingesting Bybit/OKX candles into
+   the dev DB needs MA-05 first.
 
 ## Known limitations
 
@@ -103,9 +108,15 @@ None in progress.
 - The stale-data threshold is per call (`stale_after=`); there is no global setting yet.
 - Duplicate open times within one exchange page are merged (closed wins, then the later row),
   not rejected; the anomaly is not logged.
-- Candle validation runs in the adapters only; `upsert_candles()` (T2.5) accepts plain rows and
-  does not re-validate. The ingestion path is unit-tested against `MemoryCandleStore`
-  (`tests/_ingestion_fakes.py`), never against PostgreSQL.
+- `PostgresCandleStore` re-validates every candle and rejects values that `NUMERIC(30,12)` /
+  `NUMERIC(38,18)` cannot store exactly (TD-53): assets priced below 1e-12 cannot be stored until
+  T3.2 decides on precision. `upsert_candles()` itself still accepts unvalidated rows.
+- Store methods own their transactions (TD-51): ingestion cannot join a larger caller-owned
+  transaction.
+- `open_times_between` loads every stored open time of the requested range (twice per backfill);
+  very long 1m backfills should be split into bounded ranges.
+- The `d9b9a0043a96` downgrade refuses while NULL trade counts exist (by design); it has been
+  tested against a fake Alembic `op`, not executed on a database.
 - Database access from WSL depends on the WSL NAT addresses (server listens on `172.31.160.1`;
   `pg_hba.conf` allows `172.31.165.31/32`). If either changes after a reboot, dev and test DB
   connections fail until `pg_hba.conf` / `listen_addresses` are updated (see MANUAL_ACTIONS OP-02).
@@ -117,9 +128,10 @@ None in progress.
 ## Next recommended action
 
 **You:** MA-04 (jobs without an Analysis), which unblocks T3.4; MA-06 (push) to enable CI
-verification of T1.6.
+verification of T1.6; MA-05 for revision `d9b9a0043a96` before any ingestion into the dev DB.
 
-**Claude Code, next executable task without manual actions:** Phase 3 database architecture
-(T3.1–T3.3), verified on `analysin_test`, including `trade_count` nullability in T3.2 so that
-T5.3 can store Bybit candles. Alternatively T9.2 core (scoped, hashed service-token
+**Claude Code, next executable task without manual actions:** T5.7 end-to-end ingestion on
+`analysin_test` through the real adapters with HTTP fixture transports (backfill → sync →
+repair). Then Phase 3 database architecture (T3.1–T3.3); the re-key in T3.2 stays inside
+`backend/database/candle_store.py`. Alternatively T9.2 core (scoped, hashed service-token
 verification against a token-store protocol).

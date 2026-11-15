@@ -1,7 +1,9 @@
 """Candle ingestion orchestration: backfill, incremental sync, gap repair.
 
-Storage-agnostic: works against any CandleStore. The PostgreSQL store
-(task T5.3) must honour the same contract as the test store.
+Storage-agnostic: works against any CandleStore. The PostgreSQL implementation
+is `PostgresCandleStore` (backend/database/candle_store.py); the in-memory
+`MemoryCandleStore` in tests/_ingestion_fakes.py is the executable specification
+both must honour.
 """
 
 import logging

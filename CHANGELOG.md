@@ -56,6 +56,29 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T5.3)
+- `backend/database/candle_store.py`: `PostgresCandleStore` (ingestion `CandleStore`) and
+  `PostgresCandleReader` (analysis `CandleReader`). Each method obtains one session from the
+  injected factory, runs it as one transaction (commit or rollback) and closes it (TD-51), so every
+  `upsert()` is durable on its own and an interrupted backfill resumes. The factory must return a
+  new session that no caller or other code uses; a session visibly in use (active transaction, or
+  pending new/dirty/deleted objects) is refused with `SessionOwnershipError` before any SQL and
+  before it is closed. The guard cannot prove ownership (an idle caller session passes it), so the
+  factory contract remains mandatory. The whole batch is validated before any I/O:
+  identity, interval, `validate_candle`, and exact representability in `NUMERIC(30,12)` /
+  `NUMERIC(38,18)` / `BIGINT` (TD-53; no rounding, no float). Read-only Core helpers in
+  `candle_repository.py`; `tests/conftest.py` gains `db_session_factory` (same connection and
+  outer transaction as `db_session`). Verified on `analysin_test` (28 integration tests, incl.
+  parity with `MemoryCandleStore`); not yet on the dev DB or with a live exchange.
+- Migration `d9b9a0043a96`: `market_candles.trade_count` nullable (Bybit/OKX do not report it,
+  TD-19). The downgrade refuses while NULL rows exist; it never invents values or deletes data.
+
+### Changed (T5.3)
+- **Historical `until` is point-in-time (TD-52).** `CandleReader.recent_candles(..., until=...)`
+  returns only candles with `open_time + interval <= until`; previously `open_time <= until`,
+  which admitted a candle still running at `until` (look-ahead). `until=None` is unchanged.
+  `analyze_market(..., until=T0+79h)` on hourly data now reports `as_of = T0+79h` (was 80h).
+
 ### Infrastructure
 - **MA-01 done (2026-11-15).** Dedicated test database `analysin_test` (owner
   `marketmind_user`) on the Windows PostgreSQL 18 server, reachable from WSL via

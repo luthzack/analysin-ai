@@ -148,3 +148,77 @@ def get_latest_candle(
     )
 
     return db.scalar(statement)
+
+
+# --- Lightweight Core reads (no ORM objects) used by backend.database.candle_store ---
+
+CANDLE_VALUE_COLUMNS = ("open_time",) + VALUE_COLUMNS
+
+
+def _identity_filter(exchange: str, market_type: str, symbol: str, interval: str):
+    return and_(
+        MarketCandle.exchange == exchange,
+        MarketCandle.market_type == market_type,
+        MarketCandle.symbol == symbol,
+        MarketCandle.interval == interval,
+    )
+
+
+def get_latest_open_time(
+    db: Session, exchange: str, market_type: str, symbol: str, interval: str
+) -> datetime | None:
+    """Open time of the newest stored candle for this identity, or None."""
+    statement = select(func.max(MarketCandle.open_time)).where(
+        _identity_filter(exchange, market_type, symbol, interval)
+    )
+    return db.scalar(statement)
+
+
+def get_open_times_between(
+    db: Session,
+    exchange: str,
+    market_type: str,
+    symbol: str,
+    interval: str,
+    start_time: datetime,
+    end_time: datetime,
+) -> list[datetime]:
+    """Stored open times in [start_time, end_time] (both inclusive), oldest first."""
+    statement = (
+        select(MarketCandle.open_time)
+        .where(
+            _identity_filter(exchange, market_type, symbol, interval),
+            MarketCandle.open_time >= start_time,
+            MarketCandle.open_time <= end_time,
+        )
+        .order_by(MarketCandle.open_time.asc())
+    )
+    return list(db.scalars(statement).all())
+
+
+def get_recent_candle_rows(
+    db: Session,
+    exchange: str,
+    market_type: str,
+    symbol: str,
+    interval: str,
+    limit: int,
+    open_time_at_most: datetime | None = None,
+) -> list[Mapping[str, Any]]:
+    """The `limit` most recent rows (optionally with open_time <= open_time_at_most),
+    returned oldest first, as plain mappings of CANDLE_VALUE_COLUMNS."""
+    if limit <= 0:
+        raise ValueError("limit must be greater than zero")
+    conditions = [_identity_filter(exchange, market_type, symbol, interval)]
+    if open_time_at_most is not None:
+        conditions.append(MarketCandle.open_time <= open_time_at_most)
+    table = MarketCandle.__table__.c
+    statement = (
+        select(*(table[c] for c in CANDLE_VALUE_COLUMNS))
+        .where(*conditions)
+        .order_by(MarketCandle.open_time.desc())
+        .limit(limit)
+    )
+    rows = list(db.execute(statement).mappings().all())
+    rows.reverse()
+    return rows
