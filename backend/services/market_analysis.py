@@ -6,9 +6,9 @@ warnings and as known gaps in the evidence pack, so the AI layer never treats
 incomplete data as complete. Persisting the report is a separate step (T7.7).
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from backend.ai.evidence import EvidencePack, build_evidence_pack
@@ -17,9 +17,24 @@ from backend.analysis.series import OHLCV
 from backend.core.errors import ValidationError
 from backend.ingestion.sync import MarketRef
 from backend.market.candles import Candle, find_gaps
-from backend.market.intervals import interval_delta
+from backend.market.intervals import ensure_utc, interval_delta
 
 MIN_CANDLES = 60  # slow EMA (50) + slope lookback (10): below this, trend is unclassifiable
+
+# Staleness: data is stale when the latest closed candle closed longer ago than
+# one interval (the next candle is still forming) plus a grace period of
+# max(one interval, STALE_MIN_GRACE). That tolerates normal close + sync
+# delays but flags any fully missed candle: 6 min for 1m, 2 h for 1h, 2 d for 1d.
+STALE_MIN_GRACE = timedelta(minutes=5)
+
+
+def default_stale_after(interval: str) -> timedelta:
+    delta = interval_delta(interval)
+    return delta + max(delta, STALE_MIN_GRACE)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class CandleReader(Protocol):
@@ -49,10 +64,20 @@ def analyze_market(
     lookback: int = 300,
     until: datetime | None = None,
     include_open: bool = False,
+    now: Callable[[], datetime] = _utc_now,
+    stale_after: timedelta | None = None,
 ) -> AnalysisReport:
+    """Analyse the most recent `lookback` candles.
+
+    Staleness is judged against `until` when given (historical analysis),
+    otherwise against `now()`; `stale_after` overrides default_stale_after().
+    """
     delta = interval_delta(interval)
     if lookback < 2:
         raise ValidationError("lookback must be at least 2 candles")
+    threshold = default_stale_after(interval) if stale_after is None else stale_after
+    if threshold <= timedelta(0):
+        raise ValidationError("stale_after must be positive")
 
     candles = sorted(reader.recent_candles(market, interval, lookback + 1, until),
                      key=lambda c: c.open_time)
@@ -77,6 +102,17 @@ def analyze_market(
                         "trend classification.")
     if include_open and not candles[-1].is_closed:
         warnings.append("The latest candle is still open; its values will change.")
+    closed = [c for c in candles if c.is_closed]
+    if closed:
+        reference = ensure_utc(until) if until is not None else ensure_utc(now())
+        closed_at = closed[-1].open_time + delta
+        age = reference - closed_at
+        if age > threshold:
+            warnings.append(
+                f"Data may be stale: the latest closed candle closed at "
+                f"{closed_at.isoformat()}, {_format_age(age)} before the analysis time "
+                f"(threshold {_format_age(threshold)})."
+            )
 
     series = OHLCV.from_candles(candles)
     evidence = build_evidence_pack(
@@ -89,3 +125,12 @@ def analyze_market(
         candle_count=len(candles), snapshot=snapshot(market.native_symbol, series),
         evidence=evidence, warnings=warnings,
     )
+
+
+def _format_age(age: timedelta) -> str:
+    """Exact, human-readable duration, e.g. '2 h 1 min', '3 d 4 h', '45 min'."""
+    minutes = int(age.total_seconds() // 60)
+    days, rem = divmod(minutes, 24 * 60)
+    hours, mins = divmod(rem, 60)
+    parts = [f"{v} {unit}" for v, unit in ((days, "d"), (hours, "h"), (mins, "min")) if v]
+    return " ".join(parts) or "0 min"
