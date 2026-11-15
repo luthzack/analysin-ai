@@ -27,14 +27,13 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 
 ## Phase 3 — Database architecture
 - **Objectives:** Model exchange instruments explicitly and map them to global assets.
-- **Deliverables:** Migration #3, after `d9b9a0043a96` (`trade_count` nullable, done in T5.3); earlier revisions stay frozen:
+- **Deliverables:** Migration #4, after `b39a531d0efa` (job queue schema, done in T3.4) and `d9b9a0043a96` (`trade_count` nullable, done in T5.3); earlier revisions stay frozen:
   - `exchange_markets` (base/quote/settle assets, tick/step/contract size)
   - candles and analyses re-keyed to `exchange_markets`
-  - CHECK constraints and FK indexes
-  - job queue columns
+  - CHECK constraints and FK indexes for candles and analyses
 - **Acceptance criteria:** upgrade → downgrade → upgrade on the test DB; no model/migration drift; constraints and the composite FK reject invalid rows; `pg_dump` taken before the dev apply (MA-05).
-- **Dependencies:** Phases 1–2, MA-04.
-- **Status:** NOT STARTED.
+- **Dependencies:** Phases 1–2 (MA-04 decided 2026-11-15).
+- **Status:** PARTIAL. Job queue schema (T3.4, revision `b39a531d0efa`) done and verified on `analysin_test`; `exchange_markets`, re-keying and analysis linking (T3.1–T3.3), round-trip verification (T3.5) and the dev apply (T3.6, MA-05) not started.
 
 ## Phase 4 — Exchange integration
 - **Objectives:** Modular adapters; Binance first, Bybit/OKX addable without touching core ingestion.
@@ -54,7 +53,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Objectives:** Reliable asynchronous execution of ingestion and analysis.
 - **Deliverables:** Job creation, worker, status tracking, retries, scheduling, `FOR UPDATE SKIP LOCKED` claiming.
 - **Acceptance criteria:** Concurrent workers never claim the same job; expired locks are reclaimed; retries are bounded; failures recorded.
-- **Dependencies:** Phase 3, MA-04.
+- **Dependencies:** T3.4 (job queue schema, done); MA-04 decided 2026-11-15.
 - **Status:** PARTIAL. Job lifecycle policy (T6.3) done; job repository, worker, policy application and scheduling (T6.1, T6.2, T6.5, T6.4) not started.
 
 ## Phase 7 — Analysis engine

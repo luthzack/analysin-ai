@@ -1,14 +1,14 @@
 # Project Status — Analysin AI
 
-**Last audit:** 2026-11-15 (T5.7 end-to-end ingestion on the test DB) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
+**Last audit:** 2026-11-15 (T3.4 job queue schema) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
 
 ## Dashboard
 
 | Measure | Value | Basis |
 |---|---|---|
-| **Overall progress (verified)** | **50%** (83 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
-| Implementation (code exists, incl. unverified) | 58% (97 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **506 tests pass, 0 skipped** · 97 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01) | `pytest` (2026-11-15): 506 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 97 passed; ruff clean |
+| **Overall progress (verified)** | **52%** (86 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
+| Implementation (code exists, incl. unverified) | 60% (100 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
+| Testing | **564 tests pass, 0 skipped** · 144 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01) | `pytest` (2026-11-15): 564 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 144 passed; ruff clean |
 | Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); no worker or API drives it yet (Phases 6, 9) |
 | Deployment readiness | **0%** | No deployment target, CI never run, API auth not implemented |
 
@@ -25,7 +25,9 @@ blocked, skipped or documentation-only work counts as 0.
 - 2026-11-15: T5.3 completed (PostgreSQL candle store and reader, revision `d9b9a0043a96`):
   46.7% (78/167).
 - 2026-11-15: T5.7 completed (end-to-end ingestion with real adapters over deterministic HTTP
-  on `analysin_test`): **49.7%** (83/167).
+  on `analysin_test`): 49.7% (83/167).
+- 2026-11-15: T3.4 completed (job queue schema, revision `b39a531d0efa`; MA-04 decided):
+  **51.5%** (86/167).
 
 ### Verification levels (ingestion and exchanges)
 
@@ -46,8 +48,8 @@ blocked, skipped or documentation-only work counts as 0.
 
 **Phase 1 — Test infrastructure: done except CI** (T1.6 awaits MA-06). The dedicated test
 database `analysin_test` exists and the full suite, including all integration tests, runs
-against it. **Phase 3 — Database architecture is now unblocked** (except T3.4, which needs the
-MA-04 decision). 4 tasks (weight 14) are implemented and await verification: T1.6 (3) on CI
+against it. **Phase 3:** the job queue schema (T3.4) is done after the MA-04 decision; the
+`exchange_markets` work (T3.1–T3.3) is unblocked and not started. 4 tasks (weight 14) are implemented and await verification: T1.6 (3) on CI
 (MA-06); T4.3–T4.5 (11) on live exchange access (MA-02).
 
 ## Progress by phase
@@ -56,10 +58,10 @@ MA-04 decision). 4 tasks (weight 14) are implemented and await verification: T1.
 |---|---|---|---|
 | 1 Test infrastructure | 80% | +3 (T1.6) | Test DB live; CI pending (MA-06) |
 | 2 Backend reliability | 100% | — | Complete; verified on PostgreSQL |
-| 3 Database architecture | 0% | — | Not started; unblocked (T3.4 needs MA-04) |
+| 3 Database architecture | 14% | — | Job queue schema done (T3.4); `exchange_markets` and re-keying (T3.1–T3.3) not started |
 | 4 Exchange integration | 40% | +11 (T4.3–T4.5) | Binance spot live-checked; Binance futures, Bybit, OKX fixture-tested (live blocked: MA-02) |
 | 5 Market data ingestion | 100% | — | Complete at deterministic level: store/reader (T5.3) and end-to-end with real adapters over simulated HTTP (T5.7); live exchange behaviour unverified (MA-02) |
-| 6 Background jobs | 7% | — | Lifecycle policy done; queue/worker need Phase 3 |
+| 6 Background jobs | 7% | — | Lifecycle policy done; queue schema ready (T3.4); repository and worker next (T6.1, T6.2) |
 | 7 Analysis engine | 89% | — | Done except persistence (T7.7) |
 | 8 AI interpretation | 38% | — | Core done; provider blocked (MA-03) |
 | 9 API and security | 11% | — | Error envelope + request IDs done |
@@ -82,7 +84,6 @@ None in progress.
 
 | Task | Blocked by |
 |---|---|
-| T3.4, Phase 6 queue | MA-04 |
 | T8.2, T8.4 | MA-03 |
 | Live verification of T4.3, T4.4, T4.5 | MA-02 |
 | T1.6 verification | MA-06 |
@@ -93,9 +94,10 @@ None in progress.
    (via `data-api.binance.vision`).
 2. **Unpushed work (MA-06).** Local commits exist only on this machine
    (`git log origin/main..HEAD` shows the current list).
-3. **Dev DB schema is behind.** `marketmind` is at `c10f029cf102`; revision `d9b9a0043a96`
-   (`trade_count` nullable) is verified on `analysin_test` only. Ingesting Bybit/OKX candles into
-   the dev DB needs MA-05 first.
+3. **Dev DB schema is behind.** `marketmind` is at `c10f029cf102`; revisions `d9b9a0043a96`
+   (`trade_count` nullable) and `b39a531d0efa` (job queue schema; its downgrade refuses once
+   `jobs` has rows) are verified on `analysin_test` only. Ingesting Bybit/OKX candles or running
+   jobs against the dev DB needs MA-05 first.
 
 ## Known limitations
 
@@ -141,10 +143,11 @@ None in progress.
 
 ## Next recommended action
 
-**You:** MA-04 (jobs without an Analysis), which unblocks T3.4; MA-06 (push) to enable CI
-verification of T1.6; MA-05 for revision `d9b9a0043a96` before any ingestion into the dev DB.
+**You:** MA-06 (push) to enable CI
+verification of T1.6; MA-05 for revisions `d9b9a0043a96` and `b39a531d0efa` before any ingestion
+or job processing against the dev DB.
 
-**Claude Code, next executable task without manual actions:** Phase 3 database architecture
-(T3.1–T3.3) on `analysin_test`; the re-key in T3.2 stays inside
-`backend/database/candle_store.py`, and the T5.7 end-to-end tests guard it. Alternatively T9.2
-core (scoped, hashed service-token verification against a token-store protocol).
+**Claude Code, next executable task without manual actions:** the Analysis Job API v1 milestone,
+starting with T6.1 (job repository and service on the T3.4 schema: idempotent create, guarded
+status updates), then the worker (T6.2/T6.5, including the F1 4xx-is-permanent policy fix), core
+token auth (T9.2), and the `/api/v1/analysis-jobs` endpoints (T9.1/T9.3/T9.4).

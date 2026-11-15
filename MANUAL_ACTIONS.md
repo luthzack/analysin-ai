@@ -7,6 +7,8 @@ No credentials appear in this file; wherever a secret is needed, put it in
 
 Last audit: 2026-11-15. MA-01 (test database) was completed on 2026-11-15 and removed;
 the resulting setup is documented in [tests/README.md](tests/README.md#test-database).
+MA-04 (jobs without an Analysis) was decided on 2026-11-15 (Option A+: `jobs.analysis_id`
+nullable, set only on SUCCEEDED; TD-54) and removed; implemented in T3.4.
 
 ## Summary
 
@@ -14,9 +16,8 @@ the resulting setup is documented in [tests/README.md](tests/README.md#test-data
 |---|---|---|---|---|
 | MA-02 | Decide how the system reaches exchange APIs (blocked on this network) | High | **Yes**: live futures, Bybit, OKX | OPEN |
 | MA-03 | Choose the LLM provider and supply an API key | High | **Yes**: T8.2, T8.4 | OPEN |
-| MA-04 | Decide whether jobs may exist without an Analysis | High | **Yes**: T3.4, Phase 6 | OPEN |
 | MA-06 | Approve pushing commits to GitHub (enables CI) | High | Partly: T1.6 verification | OPEN |
-| MA-05 | Approve applying pending migrations to the dev database | High | Only before ingesting into the dev DB | ACTIONABLE for `d9b9a0043a96`; Phase 3 migration after T3.5 |
+| MA-05 | Approve applying pending migrations to the dev database | High | Only before ingesting into the dev DB | ACTIONABLE for `d9b9a0043a96` and `b39a531d0efa`; Phase 3 migration after T3.5 |
 | MA-07 | Decide the deployment target | Medium | Later (deployment readiness) | OPEN |
 | MA-08 | Provide UiPath environment access | Medium | Later (T10.3) | NOT YET ACTIONABLE |
 | MA-09 | Manual acceptance testing | Medium | Later (each user-facing release) | NOT YET ACTIONABLE |
@@ -69,27 +70,15 @@ Optional improvements: OP-01 to OP-06 (below).
 7. **Blocks:** T8.2, T8.4, and indirectly T8.3.
 8. **Status:** OPEN.
 
-### MA-04 — Decide whether jobs may exist without an Analysis
-
-1. **Action:** Choose one: (a) make `jobs.analysis_id` nullable, so candle sync, gap
-   repair and monitoring jobs can exist on their own; or (b) keep it required and
-   model those jobs separately.
-2. **Why:** The current schema forces every job to belong to an Analysis
-   (verified: `analysis_id` NOT NULL), but Phase 5/6 need ingestion and
-   scheduled monitoring jobs. Claude Code recommends (a).
-3. **Steps:** Reply with (a) or (b).
-4. **Where:** Decision.
-5. **Permissions:** None.
-6. **Priority:** High.
-7. **Blocks:** T3.4 and all of Phase 6.
-8. **Status:** OPEN.
-
 ### MA-05 — Approve applying pending migrations to the dev database
 
 1. **Action:** Approve applying verified migrations to `marketmind`:
    - revision `d9b9a0043a96` (`market_candles.trade_count` nullable; verified on
      `analysin_test` 2026-11-15, T5.3). Needed before Bybit/OKX candles can be stored in the
      dev DB; its downgrade refuses while NULL trade counts exist;
+   - revision `b39a531d0efa` (job queue schema, T3.4; verified on `analysin_test` 2026-11-15).
+     Needed before the Analysis Job API can run against the dev DB. **Its downgrade refuses
+     whenever `jobs` contains any row**, so it is effectively irreversible once jobs exist;
    - the Phase 3 schema migration, after it is verified on the test database (T3.5).
 2. **Why:** Schema changes to the development database need explicit approval.
    Claude will take a fresh `pg_dump` first.
@@ -98,8 +87,8 @@ Optional improvements: OP-01 to OP-06 (below).
 5. **Permissions:** None.
 6. **Priority:** High (when reached).
 7. **Blocks:** T3.6 and everything that writes real data.
-8. **Status:** ACTIONABLE for `d9b9a0043a96` (no urgency until ingestion writes to the dev DB);
-   the Phase 3 migration is NOT YET ACTIONABLE (needs T3.5).
+8. **Status:** ACTIONABLE for `d9b9a0043a96` and `b39a531d0efa` (no urgency until ingestion or
+   jobs write to the dev DB); the Phase 3 migration is NOT YET ACTIONABLE (needs T3.5).
 
 ### MA-06 — Approve pushing commits to GitHub
 

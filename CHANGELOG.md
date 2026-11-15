@@ -56,6 +56,26 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T3.4, 2026-11-15)
+- Migration `b39a531d0efa` (after `d9b9a0043a96`), job queue schema per MA-04 Option A+
+  (TD-54): `jobs.analysis_id` nullable and only allowed on SUCCEEDED jobs, FK
+  `ON DELETE RESTRICT` (was CASCADE); `payload`/`result` JSONB; new `run_after`, `locked_at`,
+  `locked_by`, `idempotency_key` (nullable, unique), `public_id` (UUID, `gen_random_uuid()`,
+  unique), `error_code`; 16 lifecycle CHECK constraints (TD-16); partial indexes
+  `ix_jobs_claim` (QUEUED), `ix_jobs_running_lease` (RUNNING), `ix_jobs_analysis_id`, replacing
+  `ix_job_status_priority`. The upgrade refuses existing rows that would violate a new CHECK;
+  the downgrade refuses whenever `jobs` has any row (never deletes or rewrites jobs).
+- Tests: `tests/integration/test_job_queue_schema.py` (catalog definitions, legal lifecycle
+  states, one rejection per CHECK, uniques, UUID default, JSONB, FK, claim/lease queries) and
+  `tests/test_job_queue_migration_unit.py` (pre-check and downgrade guard via a fake `op`).
+
+### Changed (T3.4)
+- `tests/integration/test_unit_of_work_db.py`: the Job linked to an Analysis is now a valid
+  SUCCEEDED job (`result`, `completed_at`), as required by `ck_jobs_analysis_on_success`; the
+  unit-of-work atomicity it verifies is unchanged.
+- Recorded for T6.5 (not changed): `policy.is_retryable` treats exchange HTTP 4xx (other than
+  429) as retryable; they should be permanent failures.
+
 ### Added (T5.7)
 - End-to-end ingestion tests (`tests/integration/test_ingestion_end_to_end.py`, 34 tests, all
   three exchanges, SPOT markets only): real Binance/Bybit/OKX adapters and `ExchangeHttpClient` over
