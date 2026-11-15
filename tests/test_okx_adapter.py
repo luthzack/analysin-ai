@@ -157,3 +157,10 @@ def test_malformed_rows():
         make(bad_confirm).fetch_candles(MarketType.SPOT, "BTC-USDT", "1h", T0)
     with pytest.raises(ValidationError):
         make(FakeOkx(body=ok([["1"]]))).fetch_candles(MarketType.SPOT, "BTC-USDT", "1h", T0)
+
+
+def test_page_contract_duplicates_collapsed():
+    fake = FakeOkx(body=ok([row(to_millis(T0) + H), row(to_millis(T0)), row(to_millis(T0))]))
+    candles = make(fake).fetch_candles(MarketType.SPOT, "BTC-USDT", "1h", T0,
+                                       end=T0 + timedelta(hours=2), limit=10)
+    assert [c.open_time for c in candles] == [T0, T0 + timedelta(hours=1)]

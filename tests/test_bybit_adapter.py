@@ -166,3 +166,13 @@ def test_registry_creates_bybit():
     adapter = create_adapter("bybit", Settings(DATABASE_URL="postgresql+psycopg://x@127.0.0.1:1/n"))
     assert isinstance(adapter, BybitAdapter)
     adapter.close()
+
+
+def test_page_contract_duplicates_collapsed():
+    t = to_millis(T0)
+    fake = FakeBybit(body=ok({"category": "spot",
+                              "list": [kline_row(t + HOUR_MS), kline_row(t), kline_row(t, "106")]}))
+    candles = make(fake).fetch_candles(MarketType.SPOT, "BTCUSDT", "1h", T0,
+                                       end=T0 + timedelta(hours=2), limit=10)
+    assert [c.open_time for c in candles] == [T0, T0 + timedelta(hours=1)]
+    assert candles[0].close == Decimal("106")

@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from backend.core.errors import ExternalServiceError, ValidationError
-from backend.exchanges.base import InstrumentInfo, MarketType
+from backend.exchanges.base import InstrumentInfo, MarketType, PaginationMode, normalize_page
 from backend.exchanges.http import ExchangeHttpClient
 from backend.market.candles import Candle, validate_candle
 from backend.market.intervals import ensure_utc, from_millis, interval_delta, to_millis
@@ -27,6 +27,7 @@ _FUTURES_LIMIT = 1500
 
 class BinanceAdapter:
     name = EXCHANGE
+    pagination = PaginationMode.NEXT_AVAILABLE
 
     def __init__(
         self,
@@ -145,7 +146,8 @@ class BinanceAdapter:
             raise ExternalServiceError("Binance klines response is not a list", service=EXCHANGE)
 
         now = ensure_utc(self._now())
-        return [validate_candle(self._parse_kline(row, now), interval) for row in rows]
+        candles = [validate_candle(self._parse_kline(row, now), interval) for row in rows]
+        return normalize_page(candles, start, end)
 
     @staticmethod
     def _parse_kline(row: list[Any], now: datetime) -> Candle:

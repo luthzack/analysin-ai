@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from backend.core.errors import ExternalServiceError, RateLimitedError, ValidationError
-from backend.exchanges.base import InstrumentInfo, MarketType
+from backend.exchanges.base import InstrumentInfo, MarketType, PaginationMode, normalize_page
 from backend.exchanges.http import ExchangeHttpClient
 from backend.market.candles import Candle, validate_candle
 from backend.market.intervals import ensure_utc, from_millis, interval_delta, to_millis
@@ -45,6 +45,7 @@ _BAR = {
 
 class OkxAdapter:
     name = EXCHANGE
+    pagination = PaginationMode.FIXED_WINDOW
 
     def __init__(self, client: ExchangeHttpClient):
         self._client = client
@@ -162,8 +163,7 @@ class OkxAdapter:
         candles = [
             validate_candle(self._parse_row(r, delta, volume_index), interval) for r in rows
         ]
-        candles = [c for c in candles if start <= c.open_time <= end]
-        return sorted(candles, key=lambda c: c.open_time)
+        return normalize_page(candles, start, end)
 
     @staticmethod
     def _parse_row(row: list[Any], delta: timedelta, volume_index: int) -> Candle:

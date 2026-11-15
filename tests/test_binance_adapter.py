@@ -158,3 +158,15 @@ def test_registry():
     adapter.close()
     with pytest.raises(ValidationError):
         create_adapter("KRAKEN", settings)
+
+
+def test_page_contract_sorted_unique_and_in_bounds():
+    # API anomaly: out of order, a duplicate and a row past endTime.
+    start_ms = to_millis(T0)
+    rows = [kline(start_ms + MIN_MS), kline(start_ms), kline(start_ms + MIN_MS, c="107"),
+            kline(start_ms + 5 * MIN_MS)]
+    adapter, _ = make_adapter({"/api/v3/klines": rows})
+    candles = adapter.fetch_candles(MarketType.SPOT, "BTCUSDT", "1m", T0,
+                                    end=T0 + timedelta(minutes=2), limit=10)
+    assert [c.open_time for c in candles] == [T0, T0 + timedelta(minutes=1)]
+    assert candles[1].close == Decimal("107")  # later duplicate wins (dedupe_candles policy)

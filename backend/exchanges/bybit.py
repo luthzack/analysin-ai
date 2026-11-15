@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from backend.core.errors import ExternalServiceError, RateLimitedError, ValidationError
-from backend.exchanges.base import InstrumentInfo, MarketType
+from backend.exchanges.base import InstrumentInfo, MarketType, PaginationMode, normalize_page
 from backend.exchanges.http import ExchangeHttpClient
 from backend.market.candles import Candle, validate_candle
 from backend.market.intervals import ensure_utc, from_millis, interval_delta, to_millis
@@ -40,6 +40,7 @@ _INTERVAL = {
 
 class BybitAdapter:
     name = EXCHANGE
+    pagination = PaginationMode.FIXED_WINDOW
 
     def __init__(
         self,
@@ -163,8 +164,7 @@ class BybitAdapter:
 
         now = ensure_utc(self._now())
         candles = [validate_candle(self._parse_kline(r, delta, now), interval) for r in rows]
-        candles = [c for c in candles if start <= c.open_time <= end]
-        return sorted(candles, key=lambda c: c.open_time)
+        return normalize_page(candles, start, end)
 
     @staticmethod
     def _parse_kline(row: list[Any], delta: timedelta, now: datetime) -> Candle:
