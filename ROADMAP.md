@@ -14,16 +14,16 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 ## Phase 1 — Test infrastructure
 - **Objectives:** Reliable automated tests that cannot touch the development database.
 - **Deliverables:** Guarded pytest suite; dedicated `analysin_test`; integration tests; CI.
-- **Acceptance criteria:** Full suite green on `analysin_test`. The strict-xfail tests fail as expected. The dev DB's insert/update/delete counters are unchanged after a run. CI green on push.
+- **Acceptance criteria:** Full suite green on `analysin_test` with no integration test skipped. The `_test` database guard tests (`tests/test_db_guard.py`) pass. The dev DB's insert/update/delete counters are unchanged after a run. CI green on push.
 - **Dependencies:** MA-01 (test DB), MA-06 (CI).
-- **Status:** BLOCKED. Harness done; integration tests never run.
+- **Status:** DONE EXCEPT CI (2026-11-15). Full suite green on `analysin_test` (377 passed, 0 skipped); dev DB write counters unchanged by an integration run. CI awaits MA-06.
 
 ## Phase 2 — Backend reliability
 - **Objectives:** Correct transaction boundaries, correct candle upserts, robust config, observability.
 - **Deliverables:** Flush-only repositories plus a service layer; fixed `upsert_candles`; lazy settings/engine; UTC sessions; logging; error hierarchy; safe legacy scripts.
 - **Acceptance criteria:** A 10k-row upsert succeeds. In-batch duplicates are handled. A closed candle is never reopened. Rowcounts are accurate. A failure in a multi-step unit of work leaves no partial state. xfail markers removed.
 - **Dependencies:** Phase 1.
-- **Status:** PARTIAL. Logging, errors, script guard done; DB items not started.
+- **Status:** DONE (2026-11-15). DB items verified on `analysin_test`, incl. 10k-row upsert, closed→open guard, true rowcounts (after the SQLAlchemy 2.1 `preserve_rowcount` fix) and unit-of-work atomicity.
 
 ## Phase 3 — Database architecture
 - **Objectives:** Model exchange instruments explicitly and map them to global assets.
@@ -41,28 +41,28 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** `ExchangeAdapter` protocol, shared HTTP client, Binance spot/USDⓈ-M, Bybit, OKX, instrument→asset mapping.
 - **Acceptance criteria:** Fixture-based tests per adapter; live smoke check per adapter; retries and rate limits honoured; no secrets or bodies in errors.
 - **Dependencies:** None for adapters; Phase 3 for asset mapping; MA-02 for live checks.
-- **Status:** PARTIAL. Binance spot done and live-checked; USD-M live unverified; Bybit/OKX not started.
+- **Status:** PARTIAL. Protocol + HTTP client (T4.1) and Binance spot (T4.2, live-checked) done. Binance USDⓈ-M (T4.3), Bybit (T4.4) and OKX (T4.5) implemented and fixture-tested, awaiting live verification (MA-02). Instrument → asset mapping (T4.6) not started.
 
 ## Phase 5 — Market data ingestion
 - **Objectives:** Complete, validated, de-duplicated candle history with honest gap reporting.
 - **Deliverables:** Validation, gap detection, paged fetch; persistence; resumable backfill; incremental sync with reconciliation of recently closed candles.
 - **Acceptance criteria:** Backfill is idempotent (re-run gives the same row count); gaps are reported, not hidden; rate limits respected; timestamps aligned in UTC.
 - **Dependencies:** Phases 3–4.
-- **Status:** PARTIAL. Pure logic done.
+- **Status:** PARTIAL. Validation and gap detection (T5.1), paged fetching (T5.2), backfill (T5.4), incremental sync (T5.5) and gap repair (T5.6) done at unit level; the PostgreSQL `CandleStore` (T5.3) and end-to-end ingestion on the test DB (T5.7) not started.
 
 ## Phase 6 — Background job processing
 - **Objectives:** Reliable asynchronous execution of ingestion and analysis.
 - **Deliverables:** Job creation, worker, status tracking, retries, scheduling, `FOR UPDATE SKIP LOCKED` claiming.
 - **Acceptance criteria:** Concurrent workers never claim the same job; expired locks are reclaimed; retries are bounded; failures recorded.
 - **Dependencies:** Phase 3, MA-04.
-- **Status:** NOT STARTED.
+- **Status:** PARTIAL. Job lifecycle policy (T6.3) done; job repository, worker, policy application and scheduling (T6.1, T6.2, T6.5, T6.4) not started.
 
 ## Phase 7 — Analysis engine
 - **Objectives:** Deterministic, independently testable analysis; the LLM never replaces it.
 - **Deliverables:** Indicators, trend, divergence, candlestick/chart patterns, screening, risk management; analysis on stored data.
 - **Acceptance criteria:** Indicator values match a reference implementation; behavioural tests per detector; pure functions.
 - **Dependencies:** None (persistence: Phase 5).
-- **Status:** MOSTLY DONE. Persistence (T7.6) pending.
+- **Status:** MOSTLY DONE. T7.1–T7.6 done, including analysis on stored candles (T7.6); persisting reports and evidence packs (T7.7) not started.
 
 ## Phase 8 — AI interpretation
 - **Objectives:** Structured interpretation grounded in engine evidence.
@@ -76,7 +76,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** `/api/v1`, scoped service tokens, job submission/status, idempotency, structured errors, rate limiting, validation.
 - **Acceptance criteria:** Unauthenticated and out-of-scope requests rejected; idempotent retries create no duplicates; documented error codes; OpenAPI published.
 - **Dependencies:** Phases 5–8.
-- **Status:** NOT STARTED.
+- **Status:** PARTIAL. Structured API errors + request IDs (T9.5) done; `/api/v1`, service tokens, job endpoints, idempotency and rate limiting (T9.1–T9.4, T9.6) not started.
 
 ## Phase 10 — UiPath integration
 - **Objectives:** Let UiPath orchestrate through the API only, never PostgreSQL and never analysis logic.

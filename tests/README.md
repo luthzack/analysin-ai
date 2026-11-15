@@ -20,17 +20,64 @@ They never touch the development database:
 At session start the suite runs `alembic upgrade head` **on the test database
 only**. Each test runs inside a transaction that is rolled back afterwards.
 
-One-time setup (as a PostgreSQL superuser; the app role cannot create DBs):
+Never run the Alembic CLI for the test database: outside pytest, `alembic`
+reads `.env`'s `DATABASE_URL`, which is the **development** database.
 
-```sql
-CREATE DATABASE analysin_test OWNER marketmind_user;
+### Current local setup (WSL client, PostgreSQL 18 on Windows)
+
+Set up and verified on 2026-11-15 (35 integration tests pass; the dev database's
+write counters are unchanged by a run).
+
+| Item | Value |
+|---|---|
+| Server | Windows service `postgresql-x64-18`, data dir `C:\Program Files\PostgreSQL\18\data` |
+| Listen address | `172.31.160.1` only (the WSL gateway, `vEthernet (WSL)`); **not** `localhost` |
+| Test database | `analysin_test`, owner `marketmind_user`, UTF8 |
+| Role | `marketmind_user`: no superuser, no CREATEDB (least privilege, TD-43) |
+| Access rules (`pg_hba.conf`) | `hostnossl marketmind marketmind_user 172.31.165.31/32 scram-sha-256` (dev) and `hostnossl analysin_test marketmind_user 172.31.165.31/32 scram-sha-256` (tests); `172.31.165.31` is the WSL address |
+
+`.env` (gitignored) holds `TEST_DATABASE_URL`, identical to `DATABASE_URL` except
+for the database name:
+
+```
+TEST_DATABASE_URL=postgresql+psycopg://marketmind_user:<password>@172.31.160.1:5432/analysin_test
 ```
 
-Then add to `.env`:
+### Recreating the setup
 
-```
-TEST_DATABASE_URL=postgresql+psycopg://marketmind_user:<password>@localhost:5432/analysin_test
-```
+1. **Superuser access from Windows.** The server does not listen on loopback,
+   and a connection from Windows to `172.31.160.1` uses that address as its
+   source. Add a temporary rule to `pg_hba.conf` (PowerShell as Administrator;
+   the file may not end with a newline, so start with a line break):
+
+   ```powershell
+   $Data = 'C:\Program Files\PostgreSQL\18\data'; $Hba = Join-Path $Data 'pg_hba.conf'
+   Copy-Item $Hba "$Hba.bak-$(Get-Date -Format yyyyMMdd-HHmmss)"
+   [IO.File]::AppendAllText($Hba, "`r`n# temporary: postgres from Windows host`r`nhost    postgres    postgres    172.31.160.1/32    scram-sha-256`r`n", [Text.Encoding]::ASCII)
+   & 'C:\Program Files\PostgreSQL\18\bin\pg_ctl.exe' reload -D $Data
+   ```
+
+2. **Create the database** (`psql.exe -h 172.31.160.1 -U postgres -d postgres`):
+
+   ```sql
+   CREATE DATABASE analysin_test OWNER marketmind_user;
+   ```
+
+3. **Allow the test connection from WSL** by appending to `pg_hba.conf`:
+
+   ```
+   hostnossl    analysin_test    marketmind_user    172.31.165.31/32    scram-sha-256
+   ```
+
+4. **Remove the temporary superuser rule** from step 1 and reload again
+   (`pg_ctl reload`; no restart needed for `pg_hba.conf`).
+
+5. **Add `TEST_DATABASE_URL` to `.env`** without displaying it: derive it from
+   `DATABASE_URL` with SQLAlchemy `make_url(...).set(database="analysin_test")`.
+
+If the WSL or gateway address changes after a reboot, both the dev and the
+test connections fail until `listen_addresses` and the `pg_hba.conf` rules are
+updated (see MANUAL_ACTIONS OP-02).
 
 ## Legacy scripts
 

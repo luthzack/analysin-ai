@@ -5,13 +5,13 @@ decisions that are not Claude Code's to make. Completed actions are removed.
 No credentials appear in this file; wherever a secret is needed, put it in
 `.env` (gitignored) yourself.
 
-Last audit: 2026-11-14.
+Last audit: 2026-11-15. MA-01 (test database) was completed on 2026-11-15 and removed;
+the resulting setup is documented in [tests/README.md](tests/README.md#test-database).
 
 ## Summary
 
 | ID | Action | Priority | Blocks now? | Status |
 |---|---|---|---|---|
-| MA-01 | Create the `analysin_test` database | Critical | **Yes**: Phases 1–3, 5, 6, 9 | OPEN |
 | MA-02 | Decide how the system reaches exchange APIs (blocked on this network) | High | **Yes**: live futures, Bybit, OKX | OPEN |
 | MA-03 | Choose the LLM provider and supply an API key | High | **Yes**: T8.2, T8.4 | OPEN |
 | MA-04 | Decide whether jobs may exist without an Analysis | High | **Yes**: T3.4, Phase 6 | OPEN |
@@ -26,28 +26,6 @@ Optional improvements: OP-01 to OP-06 (below).
 ---
 
 ## Mandatory actions
-
-### MA-01 — Create the `analysin_test` database
-
-1. **Action:** Create an empty PostgreSQL database `analysin_test` owned by `marketmind_user`.
-2. **Why:** Integration tests and migration verification must never touch the dev
-   database. `marketmind_user` has no CREATEDB privilege (verified), and granting it
-   that privilege is unnecessary.
-3. **Steps:**
-   1. On Windows, open pgAdmin, or a terminal with `psql` on the PATH.
-   2. Connect as the `postgres` superuser, e.g. `psql -U postgres -h localhost`.
-   3. Run: `CREATE DATABASE analysin_test OWNER marketmind_user;`
-   4. Tell Claude Code it is done. Claude will then add `TEST_DATABASE_URL` to
-      `.env` (copying `DATABASE_URL` with the database name changed, without
-      displaying it) and run the integration suite.
-4. **Where:** Windows (pgAdmin or psql against the local PostgreSQL 18 service).
-5. **Permissions:** PostgreSQL superuser (`postgres`) password.
-6. **Priority:** Critical.
-7. **Blocks:** T1.2–T1.5, all of Phase 2's DB work (T2.4–T2.7), Phase 3, T5.3+, Phase 6, Phase 9.
-8. **Status:** OPEN. A background check by Claude Code polls for the database (read-only).
-
-*Alternative without admin access:* complete MA-06. CI then runs the integration
-tests against a throwaway PostgreSQL 18 service on GitHub. Local runs still need MA-01.
 
 ### MA-02 — Decide how the system reaches exchange APIs
 
@@ -117,7 +95,7 @@ tests against a throwaway PostgreSQL 18 service on GitHub. Local runs still need
 5. **Permissions:** None.
 6. **Priority:** High (when reached).
 7. **Blocks:** T3.6 and everything that writes real data.
-8. **Status:** NOT YET ACTIONABLE (needs MA-01 → T3.5).
+8. **Status:** NOT YET ACTIONABLE (needs T3.5; the test database now exists).
 
 ### MA-06 — Approve pushing commits to GitHub
 
@@ -185,8 +163,8 @@ tests against a throwaway PostgreSQL 18 service on GitHub. Local runs still need
 
 | ID | Action | Why | Where | Steps |
 |---|---|---|---|---|
-| OP-01 | Enable Docker Desktop WSL integration | A disposable local PostgreSQL that matches CI; an alternative to MA-01 | Windows: Docker Desktop → Settings → Resources → WSL Integration → enable this distro | Toggle on, then Apply & Restart. Claude will ask before pulling or running any image. |
-| OP-02 | Make the DB address stable across reboots | `DATABASE_URL` uses the WSL gateway IP `172.31.160.1` (verified). Under WSL's default NAT networking it can change after a restart. | Windows: `%UserProfile%\.wslconfig` | Either set `[wsl2]` `networkingMode=mirrored` and use `localhost` in `DATABASE_URL`, or re-check the gateway IP (`ip route`) after restarts. Also confirm `pg_hba.conf` allows the WSL subnet. |
+| OP-01 | Enable Docker Desktop WSL integration | A disposable local PostgreSQL that matches CI (optional now that `analysin_test` exists) | Windows: Docker Desktop → Settings → Resources → WSL Integration → enable this distro | Toggle on, then Apply & Restart. Claude will ask before pulling or running any image. |
+| OP-02 | Make the DB address stable across reboots | `DATABASE_URL` uses the WSL gateway IP `172.31.160.1` (verified). Under WSL's default NAT networking it can change after a restart. | Windows: `%UserProfile%\.wslconfig` | Either set `[wsl2]` `networkingMode=mirrored` and use `localhost` in `DATABASE_URL`, or re-check the gateway IP (`ip route`) after restarts. `pg_hba.conf` currently allows only the WSL address `172.31.165.31/32` for `marketmind` and `analysin_test`, and `listen_addresses` is `172.31.160.1`; if the addresses change, update both (or widen the rules to the WSL subnet `172.31.160.0/20`) and reload. |
 | OP-03 | CoinGlass API key | Derivatives data (funding, open interest) for future evidence; currently listed as a known gap | Browser (CoinGlass), then `.env` | Paid tiers; only needed when that scope is scheduled. |
 | OP-04 | X (Twitter) API bearer token | Social signals for news/project intelligence (unscheduled scope) | Browser (X developer portal), then `.env` | Paid tiers; only when scheduled. |
 | OP-05 | Regular backups of the dev DB | Protect development data before schema changes | Windows | Scheduled `pg_dump` (Task Scheduler) to a folder outside the repo. |

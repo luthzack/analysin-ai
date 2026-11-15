@@ -5,7 +5,12 @@ hashes refer to `main`.
 
 ## [Unreleased]
 
-### Fixed (uncommitted, awaiting approval)
+### Fixed
+- **T2.5 rowcount.** `upsert_candles()` returned `-1` per statement on
+  SQLAlchemy 2.1, which only reports INSERT rowcounts when `preserve_rowcount` is set; rows were
+  written correctly but the "rows inserted or changed" count was wrong. Found by the first
+  integration run on `analysin_test` (4 of 35 tests failed). Fixed with a statement-level
+  `execution_options(preserve_rowcount=True)`; SQL, conflict handling and transactions unchanged.
 - **B1** `backfill()` skipped older missing history when newer candles were stored (fetched 1
   of 100 candles, reported no gaps). It now fetches every range missing from the store inside
   `[start, end]`, plus the latest stored candle (the only one that can still be open).
@@ -50,6 +55,14 @@ hashes refer to `main`.
   otherwise the later row wins) instead of rejecting the page. Binance previously relied on the
   API for order and bounds; no adapter removed duplicates.
 
+
+### Infrastructure
+- **MA-01 done (2026-11-15).** Dedicated test database `analysin_test` (owner
+  `marketmind_user`) on the Windows PostgreSQL 18 server, reachable from WSL via
+  `172.31.160.1` with a `pg_hba.conf` rule for the test database only; `TEST_DATABASE_URL` in
+  `.env` (gitignored). The pytest fixture migrated it from empty to head. Integration tests:
+  35 passed; full suite: 377 passed, 0 skipped. The dev database's write counters were unchanged
+  by an integration run. Setup documented in `tests/README.md`.
 
 ### Added
 - Market analysis service (`backend/services/market_analysis.py`): analysis over stored

@@ -77,7 +77,10 @@ def upsert_candles(
 
     affected = 0
     for i in range(0, len(rows), UPSERT_CHUNK_ROWS):
-        result = db.execute(build_upsert_statement(rows[i : i + UPSERT_CHUNK_ROWS]))
+        # SQLAlchemy 2.1 only reports INSERT rowcount when asked to preserve it
+        # (statement-level option: equivalent to execution_options= on execute()).
+        statement = build_upsert_statement(rows[i : i + UPSERT_CHUNK_ROWS])
+        result = db.execute(statement.execution_options(preserve_rowcount=True))
         affected += result.rowcount
     return affected
 
