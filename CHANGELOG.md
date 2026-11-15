@@ -5,14 +5,61 @@ hashes refer to `main`.
 
 ## [Unreleased]
 
+### Fixed (uncommitted, awaiting approval)
+- **B1** `backfill()` skipped older missing history when newer candles were stored (fetched 1
+  of 100 candles, reported no gaps). It now fetches every range missing from the store inside
+  `[start, end]`, plus the latest stored candle (the only one that can still be open).
+- **B2** Fixed-window adapters (Bybit, OKX) stopped paging at the first empty window, e.g. a
+  backfill starting before the listing date loaded nothing. Adapters now declare a
+  `PaginationMode`; fixed-window paging advances one window at a time regardless of emptiness.
+- **B3** An outage longer than one request window dropped all later candles (150 of 270
+  fetched). Covered by the same paging fix; `sync_latest()` and `repair_gaps()` inherit it.
+- Stale-data detection in `analyze_market()`: configurable threshold, warning passed into the
+  evidence pack.
+- **Ingestion hardening (2026-11-15).** Unit-tested only; not verified against PostgreSQL.
+  - `chunk_candles` (all of `backfill`, `sync_latest`, `repair_gaps` and the internal chunk
+    loop) and `reconcile_candles` (`sync_latest`) must be real ints >= 1; bool, float, str,
+    `None`, 0 and negatives raise `ValidationError` before any store read, fetch or write.
+    `chunk_candles=0` previously looped forever in `sync_latest`/`repair_gaps`; a float
+    `reconcile_candles` wrote data and then failed on a misaligned range.
+  - `repair_gaps()` caps `end` at the current candle (as `backfill()` does): no requests for
+    windows that cannot exist yet, and future time is not reported as `unavailable_after`. A
+    range entirely in the future is a no-op with a note; `end` before `start` still raises.
+  - `validate_candle()`: `base_volume`/`quote_volume` must be finite, non-negative `Decimal`
+    (NaN/Infinity raise `ValidationError`, never `InvalidOperation`; float/int rejected);
+    `trade_count` must be `None` or a non-negative non-bool int; `open_time`/`close_time` must
+    be timezone-aware `datetime`; `is_closed` must be a real `bool`.
+  - `find_gaps()` (and therefore `classify_gaps()`) rejects any open time that is not a
+    timezone-aware `datetime` aligned to the interval after UTC normalisation, including
+    values outside the requested range. Unsorted, duplicate and aligned out-of-range values
+    are still accepted.
+
+### Changed (interfaces)
+- `ExchangeAdapter` requires a `pagination: PaginationMode` attribute.
+- `FetchResult.gaps` and `IngestionResult.exchange_gaps` contain only internal gaps (stored
+  candles on both sides). Empty stretches before/after are reported as `leading_empty` /
+  `trailing_empty` (fetch) and `unavailable_before` / `unavailable_after` (ingestion), so
+  pre-listing history is not classified as missing market data.
+- `IngestionResult.start`/`end` are always the requested range; new `fetched_ranges`.
+- `analyze_market()` gains keyword-only `now=` and `stale_after=`.
+- `repair_gaps()` gains keyword-only `now=` (defaults to the UTC clock).
+- `ExchangeAdapter.fetch_candles()` contract is explicit: validated candles, interval-aligned
+  open times, oldest first, at most one per open time, within `[start, end]`. All three
+  adapters finish with the new `normalize_page()` (`backend/exchanges/base.py`), which drops
+  out-of-range rows and collapses duplicate open times with `dedupe_candles` (closed beats open,
+  otherwise the later row wins) instead of rejecting the page. Binance previously relied on the
+  API for order and bounds; no adapter removed duplicates.
+
+
 ### Added
 - Market analysis service (`backend/services/market_analysis.py`): analysis over stored
   candles via a `CandleReader`, closed candles only by default, gaps passed to the evidence pack.
 - Structured API errors and request IDs (`backend/api/errors.py`) for all `/api/` routes.
 - Job lifecycle policy (`backend/jobs/policy.py`): transitions, retry classification,
   backoff with jitter and `Retry-After`, lease expiry.
-- Ingestion orchestration (`backend/ingestion/sync.py`): resumable chunked backfill,
-  incremental sync with reconciliation, gap repair, and the `CandleStore` persistence contract.
+- Ingestion orchestration (`backend/ingestion/sync.py`): chunked backfill, incremental sync with
+  reconciliation, gap repair, and the `CandleStore` persistence contract (backfill and paging
+  defects B1–B3 found by the post-session audit; see Fixed above).
 - OKX V5 adapter (spot + linear swaps): UTC-aligned bars, exchange-confirmed
   `is_closed`, contract-to-base volume and lot-size conversion, exclusive cursor windows.
 - Bybit V5 adapter (spot + linear perpetuals): retCode error handling, cursor-paginated
