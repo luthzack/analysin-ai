@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from backend.core.errors import ExternalServiceError, ValidationError
-from backend.exchanges.base import MarketType
+from backend.exchanges.base import MarketType, PaginationMode
 from backend.ingestion.fetching import fetch_candle_range
 from backend.market.candles import Candle
 
@@ -21,6 +21,7 @@ class FakeAdapter:
     """In-memory adapter: serves `available` candles like an exchange would."""
 
     name = "FAKE"
+    pagination = PaginationMode.NEXT_AVAILABLE
 
     def __init__(self, available, page_size=3, overlap=0):
         self.available = sorted(available, key=lambda x: x.open_time)
@@ -82,7 +83,8 @@ def test_range_beyond_available_data_stops_and_reports_trailing_gap():
     adapter = FakeAdapter([c(T0 + i * MIN) for i in range(3)], page_size=10)
     result = fetch_candle_range(adapter, MarketType.SPOT, "X", "1m", T0, T0 + 5 * MIN)
     assert result.requests == 2  # second request returns nothing -> stop
-    assert result.gaps[-1].count == 3
+    assert result.gaps == []  # no evidence of missing data inside the available range
+    assert result.trailing_empty.count == 3 and result.trailing_empty.first_missing == T0 + 3 * MIN
 
 
 def test_request_budget_enforced():

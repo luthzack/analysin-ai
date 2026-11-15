@@ -1,8 +1,5 @@
-"""Ingestion orchestration against an in-memory CandleStore.
-
-MemoryCandleStore implements the CandleStore contract and doubles as an
-executable specification for the PostgreSQL store (T5.3).
-"""
+"""Ingestion orchestration against an in-memory CandleStore
+(see tests/_ingestion_fakes.py for the store contract specification)."""
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -10,9 +7,10 @@ from decimal import Decimal
 import pytest
 
 from backend.core.errors import ValidationError
-from backend.exchanges.base import MarketType
+from backend.exchanges.base import MarketType, PaginationMode
 from backend.ingestion.sync import MarketRef, backfill, repair_gaps, sync_latest
 from backend.market.candles import Candle
+from _ingestion_fakes import MemoryCandleStore
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -24,38 +22,11 @@ def candle(t, close="105", closed=True):
                   Decimal("95"), Decimal(close), Decimal("1"), Decimal("100"), None, closed)
 
 
-class MemoryCandleStore:
-    def __init__(self):
-        self.rows: dict[tuple, Candle] = {}
-        self.upsert_calls = 0
-
-    def latest_open_time(self, market, interval):
-        times = [k[2] for k in self.rows if k[:2] == (market, interval)]
-        return max(times, default=None)
-
-    def open_times_between(self, market, interval, start, end):
-        keys = (k for k in self.rows if k[:2] == (market, interval))
-        return sorted(k[2] for k in keys if start <= k[2] <= end)
-
-    def upsert(self, market, interval, candles):
-        self.upsert_calls += 1
-        changed = 0
-        for c in candles:
-            key = (market, interval, c.open_time)
-            old = self.rows.get(key)
-            new = c
-            if old is not None and old.is_closed and not c.is_closed:
-                continue  # contract: never reopen a closed candle
-            if old != new:
-                self.rows[key] = new
-                changed += 1
-        return changed
-
-
 class Exchange:
     """Fake adapter whose data can change over time (corrections, new candles)."""
 
     name = "FAKE"
+    pagination = PaginationMode.NEXT_AVAILABLE
 
     def __init__(self, hours, page=24, now_hour=None, missing=()):
         self.data = {T0 + i * H: candle(T0 + i * H) for i in range(hours) if i not in missing}
@@ -95,8 +66,9 @@ def test_backfill_loads_history_in_chunks_and_is_idempotent():
     assert first.exchange_gaps == []
 
     again = backfill(ex, store, MARKET, "1h", T0, now=clock(99), chunk_candles=30)
-    assert again.written == 0 and "resumed" in again.note
-    assert again.start == T0 + 99 * H  # only the latest candle is re-fetched
+    assert again.written == 0 and "already stored" in again.note
+    # only the latest stored candle (the one that may still be open) is re-fetched
+    assert [(r.first_missing, r.count) for r in again.fetched_ranges] == [(T0 + 99 * H, 1)]
     assert len(store.rows) == 100
 
 
@@ -104,7 +76,11 @@ def test_backfill_resumes_after_interruption():
     ex, store = Exchange(100), MemoryCandleStore()
     backfill(ex, store, MARKET, "1h", T0, end=T0 + 39 * H, now=clock(99))
     resumed = backfill(ex, store, MARKET, "1h", T0, now=clock(99))
-    assert resumed.start == T0 + 39 * H
+    assert resumed.start == T0  # the requested range is reported unchanged
+    # continues from the last stored candle (re-checked) through the missing remainder
+    assert [(r.first_missing, r.last_missing) for r in resumed.fetched_ranges] == [
+        (T0 + 39 * H, T0 + 99 * H)]
+    assert resumed.fetched == 61
     assert len(store.rows) == 100
 
 
