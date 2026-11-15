@@ -48,7 +48,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** Validation, gap detection, paged fetch; persistence; resumable backfill; incremental sync with reconciliation of recently closed candles.
 - **Acceptance criteria:** Backfill is idempotent (re-run gives the same row count); gaps are reported, not hidden; rate limits respected; timestamps aligned in UTC.
 - **Dependencies:** Phases 3–4.
-- **Status:** PARTIAL. Validation and gap detection (T5.1), paged fetching (T5.2), backfill (T5.4), incremental sync (T5.5) and gap repair (T5.6) done at unit level; PostgreSQL `CandleStore`/`CandleReader` (T5.3) done and verified on `analysin_test` (revision `d9b9a0043a96`); end-to-end ingestion with real adapters on the test DB (T5.7) not started.
+- **Status:** DONE AT DETERMINISTIC LEVEL (2026-11-15). T5.1–T5.7 complete: validation, paging, backfill, sync and repair; PostgreSQL `CandleStore`/`CandleReader` (T5.3, revision `d9b9a0043a96`); end-to-end ingestion through the real Binance/Bybit/OKX adapters over simulated HTTP into `analysin_test` for SPOT markets (T5.7; futures, linear and swaps not covered end to end). Not verified against live exchanges (MA-02) or on the dev DB (MA-05).
 
 ## Phase 6 — Background job processing
 - **Objectives:** Reliable asynchronous execution of ingestion and analysis.

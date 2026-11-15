@@ -56,6 +56,22 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T5.7)
+- End-to-end ingestion tests (`tests/integration/test_ingestion_end_to_end.py`, 34 tests, all
+  three exchanges, SPOT markets only): real Binance/Bybit/OKX adapters and `ExchangeHttpClient` over
+  `httpx.MockTransport` serving deterministic simulated exchanges (`tests/_exchange_simulators.py`)
+  → `backfill` / `repair_gaps` / `sync_latest` → `PostgresCandleStore` → `PostgresCandleReader`
+  on `analysin_test`. Covers backfill from before listing (NEXT_AVAILABLE skipping vs
+  FIXED_WINDOW empty windows), idempotent re-runs, duplicate and out-of-range rows, an outage
+  longer than one window, gap detection and repair within the requested range, incremental sync
+  with reconciliation and late corrections, stale open snapshots not reopening closed candles,
+  and an interrupted backfill (HTTP 503 after retries) resuming from the last persisted candle.
+  The simulators fail any request whose identity params (symbol/interval, category, instId/bar)
+  differ from the expected market. No production code changed. HTTP is simulated: live exchange
+  behaviour remains unverified (MA-02); futures, linear and swap markets are not covered end to
+  end; durability is shown via savepoints inside a rolled-back test transaction, not a real
+  `COMMIT`.
+
 ### Added (T5.3)
 - `backend/database/candle_store.py`: `PostgresCandleStore` (ingestion `CandleStore`) and
   `PostgresCandleReader` (analysis `CandleReader`). Each method obtains one session from the
