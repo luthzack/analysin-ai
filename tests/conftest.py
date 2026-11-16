@@ -33,6 +33,20 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from backend.database.connection import get_engine  # noqa: E402
 
+ROUNDTRIP_MARKER = "migration_roundtrip"
+
+
+def pytest_collection_modifyitems(config, items):
+    """On-demand only: tests marked `migration_roundtrip` run real DDL (downgrade and
+    upgrade) and are deselected unless the -m expression names the marker,
+    e.g. `pytest -m migration_roundtrip`."""
+    if ROUNDTRIP_MARKER in (config.getoption("markexpr") or ""):
+        return
+    deselected = [item for item in items if item.get_closest_marker(ROUNDTRIP_MARKER)]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = [item for item in items if not item.get_closest_marker(ROUNDTRIP_MARKER)]
+
 
 @pytest.fixture(scope="session")
 def migrated_engine():
@@ -43,6 +57,23 @@ def migrated_engine():
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     command.upgrade(config, "head")
     return get_engine()
+
+
+@pytest.fixture
+def unmigrated_engine():
+    """Engine for the test database WITHOUT running any migration or other DDL.
+
+    Used by the on-demand migration round trip, which must run its preflight
+    checks before any DDL. Pooled connections are disposed at teardown.
+    """
+    if not _test_url:
+        pytest.skip("TEST_DATABASE_URL is not configured (see tests/README.md)")
+
+    engine = get_engine()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture

@@ -56,6 +56,13 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T3.5, partial)
+- On-demand migration round-trip test `tests/integration/test_migration_roundtrip.py` (marker
+  `migration_roundtrip`, deselected by default via `tests/conftest.py`; run with
+  `pytest -m migration_roundtrip`): preflight safety checks, downgrade `b39a531d0efa →
+  d9b9a0043a96`, schema verification, an upgrade back to head that is always attempted (a failed recovery
+  is reported explicitly), identical catalog snapshot and no drift. Verified on `analysin_test`; covers the T3.4 migration only.
+
 ### Added (T3.4, 2026-11-15)
 - Migration `b39a531d0efa` (after `d9b9a0043a96`), job queue schema per MA-04 Option A+
   (TD-54): `jobs.analysis_id` nullable and only allowed on SUCCEEDED jobs, FK

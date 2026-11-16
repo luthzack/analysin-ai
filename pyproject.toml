@@ -29,6 +29,7 @@ pythonpath = ["."]
 addopts = "-ra --strict-markers"
 markers = [
     "integration: requires the dedicated test database (TEST_DATABASE_URL)",
+    "migration_roundtrip: on-demand migration downgrade/upgrade on analysin_test (DDL); deselected unless selected with -m migration_roundtrip",
 ]
 
 [tool.ruff]

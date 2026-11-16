@@ -8,7 +8,7 @@
 |---|---|---|
 | **Overall progress (verified)** | **52%** (86 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
 | Implementation (code exists, incl. unverified) | 60% (100 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **564 tests pass, 0 skipped** · 144 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01) | `pytest` (2026-11-15): 564 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 144 passed; ruff clean |
+| Testing | **564 tests pass, 0 skipped** · 144 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-15): 564 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 144 passed; ruff clean |
 | Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); no worker or API drives it yet (Phases 6, 9) |
 | Deployment readiness | **0%** | No deployment target, CI never run, API auth not implemented |
 

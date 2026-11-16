@@ -79,6 +79,24 @@ If the WSL or gateway address changes after a reboot, both the dev and the
 test connections fail until `listen_addresses` and the `pg_hba.conf` rules are
 updated (see MANUAL_ACTIONS OP-02).
 
+## Migration round trip (on demand)
+
+`tests/integration/test_migration_roundtrip.py` downgrades the newest migration on
+`analysin_test` and upgrades it again (real DDL). It is **deselected by default**
+(`pytest`, `pytest -m integration` and running the file without `-m` all skip it) and
+runs only when selected explicitly:
+
+```bash
+pytest -m migration_roundtrip
+```
+
+It runs the migrations through `alembic.command` inside pytest, after the
+`DATABASE_URL` redirect, never through the Alembic CLI. Before any DDL it aborts
+unless the target is `analysin_test`, the revision is the current head, `jobs` is
+empty and no other session is busy or holds locks; close other connections to
+`analysin_test` (pgAdmin, psql) first. It always attempts to upgrade back to head
+and raises explicitly if that recovery fails.
+
 ## Legacy scripts
 
 `scripts/test_*.py` are the old manual scripts. They run against the
