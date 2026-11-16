@@ -1,4 +1,5 @@
 import logging
+import math
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -126,3 +127,26 @@ def test_unhandled_errors_are_logged_with_request_id(client, caplog):
         response = client.get("/api/v1/raise/bug", headers={REQUEST_ID_HEADER: "trace-1"})
     assert response.status_code == 500
     assert any(getattr(r, "request_id", None) == "trace-1" for r in caplog.records)
+
+
+# --- Retry-After header from RateLimitedError (T6.5 Step 1 follow-up) ----------------------
+
+@pytest.mark.parametrize("retry_after, header", [
+    (12.0, "12"), (12, "12"), (0.0, "0"), (0, "0"), (0.2, "1"), (1.5, "2"), (59.0001, "60"),
+    (21600.0, "21600"),
+    (None, None), (-1.0, None), (-0.5, None), (math.nan, None), (math.inf, None),
+    (-math.inf, None),
+])
+def test_retry_after_header_is_finite_non_negative_and_rounded_up(retry_after, header):
+    app = FastAPI()
+    install_error_handling(app)
+
+    @app.get("/api/v1/limited")
+    def limited():
+        raise RateLimitedError("x", service="BINANCE", status_code=429, retry_after=retry_after)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/limited")
+    assert response.status_code == 503  # mapping unchanged, never a 500 from the mapper
+    assert err(response)["code"] == "upstream_rate_limited"
+    assert response.headers.get("Retry-After") == header

@@ -54,7 +54,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** Job creation, worker, status tracking, retries, scheduling, `FOR UPDATE SKIP LOCKED` claiming.
 - **Acceptance criteria:** Concurrent workers never claim the same job; expired locks are reclaimed; retries are bounded; failures recorded.
 - **Dependencies:** T3.4 (job queue schema, done); MA-04 decided 2026-11-15.
-- **Status:** PARTIAL. Job lifecycle policy (T6.3), job repository + creation service (T6.1) and the worker with atomic `FOR UPDATE SKIP LOCKED` claiming (T6.2, 2026-11-16; terminal failures only) done; policy application (retries, lease recovery, heartbeat: T6.5) and scheduling (T6.4) not started. Expired locks are not yet reclaimed and retries are not yet applied, so the phase acceptance criteria are not met.
+- **Status:** PARTIAL. Job lifecycle policy (T6.3), job repository + creation service (T6.1), the worker with atomic `FOR UPDATE SKIP LOCKED` claiming (T6.2) and policy application (T6.5, 2026-11-16: bounded retries with backoff and Retry-After, heartbeat lease renewal, expired-lease recovery, all owner writes fenced) done; scheduling (T6.4) not started. The claiming, reclaim, bounded-retry and failure-recording criteria are met on `analysin_test`; recurring scheduling is not, and nothing has run against the dev DB (MA-05).
 
 ## Phase 7 — Analysis engine
 - **Objectives:** Deterministic, independently testable analysis; the LLM never replaces it.

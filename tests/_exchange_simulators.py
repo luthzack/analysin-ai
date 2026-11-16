@@ -14,8 +14,10 @@ endpoint, so the real adapters (backend/exchanges/*) run unchanged on top of it:
 All three serve one `SimulatedMarket`: hourly candles keyed by hour offset from
 T0, with a controllable clock. A candle is visible once it has opened; while it
 is running it is served as an "open snapshot" (close = open, smaller volume).
-Fault injection: HTTP 503 from a given hour on (`fail_from_hour`), duplicate
-rows and rows outside the requested window (`duplicate_rows`, `overreach`).
+Fault injection: HTTP 503 from a given hour on (`fail_from_hour`), HTTP 429
+with a Retry-After header from a given hour on (`rate_limit_from_hour`,
+`retry_after`), duplicate rows and rows outside the requested window
+(`duplicate_rows`, `overreach`).
 
 Every kline request must carry the expected identity parameters (`identity`,
 e.g. Binance symbol + interval); a missing or different value raises
@@ -105,6 +107,9 @@ class SimulatedExchange:
         self.requests: list[Request] = []
         self.failures = 0
         self.fail_from_hour: int | None = None
+        self.rate_limited = 0
+        self.rate_limit_from_hour: int | None = None
+        self.retry_after: str | None = None  # Retry-After header value of the 429
         self.duplicate_rows = False
         self.overreach = 0
 
@@ -121,6 +126,11 @@ class SimulatedExchange:
             self.failures += 1
             self.requests.append(Request(first, last, -1))
             return httpx.Response(503, json={})
+        if self.rate_limit_from_hour is not None and first >= self.rate_limit_from_hour:
+            self.rate_limited += 1
+            self.requests.append(Request(first, last, -1))
+            headers = {} if self.retry_after is None else {"Retry-After": self.retry_after}
+            return httpx.Response(429, headers=headers, json={})
         hours = self.select([h for h in self.market.visible() if first <= h <= last], limit)
         if self.overreach:
             beyond = [h for h in self.market.visible() if h > last][: self.overreach]

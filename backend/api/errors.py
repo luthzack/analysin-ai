@@ -13,6 +13,7 @@ behaviour.
 """
 
 import logging
+import math
 import re
 import uuid
 from typing import Any
@@ -94,11 +95,21 @@ def _map_domain_error(exc: AnalysinError) -> tuple[int, str, str, dict[str, str]
     if isinstance(exc, ServiceNotConfiguredError):
         return 503, exc.code, str(exc), None
     if isinstance(exc, RateLimitedError):
-        headers = {"Retry-After": str(int(exc.retry_after))} if exc.retry_after else None
+        seconds = _retry_after_seconds(exc.retry_after)
+        headers = {"Retry-After": str(seconds)} if seconds is not None else None
         return 503, "upstream_rate_limited", f"{exc.service} is rate limiting requests", headers
     if isinstance(exc, ExternalServiceError):
         return 502, "upstream_error", f"{exc.service} request failed", None
     return 500, "internal_error", "Internal server error", None
+
+
+def _retry_after_seconds(value: object) -> int | None:
+    """Whole seconds for a Retry-After header, rounded up; None if not a finite value >= 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return math.ceil(value)
 
 
 def install_error_handling(app: FastAPI) -> None:

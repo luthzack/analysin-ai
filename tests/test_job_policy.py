@@ -54,45 +54,49 @@ def test_retryable_classification():
 def test_exponential_backoff_until_exhausted():
     delays = []
     for attempt in range(3):
-        d = decide_failure(upstream(), retry_count=attempt, max_retries=3, now=NOW,
-                           policy=NO_JITTER)
+        d = decide_failure(upstream(), retry_count=attempt, max_retries=3, policy=NO_JITTER)
         assert d.status is JobStatus.QUEUED and d.retry_count == attempt + 1
-        delays.append(d.run_after - NOW)
+        assert d.error_code == "upstream_unavailable"
+        delays.append(d.delay)
     assert delays == [timedelta(seconds=30), timedelta(seconds=60), timedelta(seconds=120)]
 
-    final = decide_failure(upstream(), retry_count=3, max_retries=3, now=NOW, policy=NO_JITTER)
-    assert final.status is JobStatus.FAILED and final.run_after is None and final.retryable
+    final = decide_failure(upstream(), retry_count=3, max_retries=3, policy=NO_JITTER)
+    assert final.status is JobStatus.FAILED and final.delay is None and final.retryable
+    assert final.retry_count == 3  # unchanged when exhausted
 
 
 def test_delay_capped_and_jitter_bounded():
-    capped = decide_failure(upstream(), retry_count=20, max_retries=50, now=NOW, policy=NO_JITTER)
-    assert capped.run_after - NOW == timedelta(minutes=30)
-    low = decide_failure(upstream(), retry_count=0, max_retries=3, now=NOW, rng=lambda: 0.0)
-    high = decide_failure(upstream(), retry_count=0, max_retries=3, now=NOW, rng=lambda: 0.999)
-    assert timedelta(seconds=27) <= low.run_after - NOW < high.run_after - NOW <= timedelta(
-        seconds=33)
+    capped = decide_failure(upstream(), retry_count=20, max_retries=50, policy=NO_JITTER)
+    assert capped.delay == timedelta(minutes=30)
+    huge = decide_failure(upstream(), retry_count=10_000, max_retries=20_000, policy=NO_JITTER)
+    assert huge.delay == timedelta(minutes=30)  # no timedelta overflow
+    low = decide_failure(upstream(), retry_count=0, max_retries=3, rng=lambda: 0.0)
+    high = decide_failure(upstream(), retry_count=0, max_retries=3, rng=lambda: 0.999)
+    assert timedelta(seconds=27) <= low.delay < high.delay <= timedelta(seconds=33)
+    jittered_cap = decide_failure(upstream(), retry_count=20, max_retries=50, rng=lambda: 0.999)
+    assert jittered_cap.delay == timedelta(minutes=30)  # jitter never exceeds the cap
 
 
 def test_rate_limit_retry_after_respected():
-    error = RateLimitedError("429", service="BYBIT", retry_after=600)
-    d = decide_failure(error, retry_count=0, max_retries=3, now=NOW, policy=NO_JITTER)
-    assert d.run_after - NOW == timedelta(seconds=600)
+    error = RateLimitedError("429", service="BYBIT", status_code=429, retry_after=600)
+    d = decide_failure(error, retry_count=0, max_retries=3, policy=NO_JITTER)
+    assert d.delay == timedelta(seconds=600) and d.error_code == "upstream_rate_limited"
 
 
 def test_permanent_error_fails_immediately():
-    d = decide_failure(ValidationError("bad"), retry_count=0, max_retries=5, now=NOW)
-    assert d.status is JobStatus.FAILED and not d.retryable
-    assert d.error_message == "ValidationError: bad"
+    d = decide_failure(ValidationError("bad"), retry_count=0, max_retries=5)
+    assert d.status is JobStatus.FAILED and not d.retryable and d.retry_count == 0
+    assert (d.error_code, d.error_message) == ("analysis_failed", "ValidationError: bad")
 
 
 def test_error_message_truncated():
-    d = decide_failure(ValidationError("x" * 5000), retry_count=0, max_retries=0, now=NOW)
-    assert len(d.error_message) == 2000
+    d = decide_failure(ValidationError("x" * 5000), retry_count=0, max_retries=0)
+    assert len(d.error_message) == 500
 
 
 def test_invalid_inputs():
     with pytest.raises(ValueError):
-        decide_failure(upstream(), retry_count=-1, max_retries=3, now=NOW)
+        decide_failure(upstream(), retry_count=-1, max_retries=3)
     with pytest.raises(ValueError):
         RetryPolicy(base_delay=timedelta(0))
     with pytest.raises(ValueError):

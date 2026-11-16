@@ -31,7 +31,7 @@ from _exchange_simulators import (
     at,
     final_values,
 )
-from backend.core.errors import ExternalServiceError
+from backend.core.errors import ExternalServiceError, RateLimitedError
 from backend.database.candle_store import PostgresCandleReader, PostgresCandleStore
 from backend.database.models.market_candle import MarketCandle
 from backend.exchanges.base import ExchangeAdapter, MarketType
@@ -332,6 +332,37 @@ def test_stale_open_snapshot_cannot_reopen_a_closed_candle(case, store, reader):
 
 
 # --- D: interrupted operation and recovery ----------------------------------------
+
+def test_rate_limited_backfill_propagates_and_resumes_without_duplicates(case, store, reader,
+                                                                         db_session):
+    """T6.5 Step 1: a 429 asking for more than 60 s is not slept on inside the request;
+    it propagates, the committed chunk stays, and a rerun completes the range."""
+    market = SimulatedMarket(range(600), now=at(599))
+    venue, adapter = case.build(market)
+    venue.rate_limit_from_hour = 300  # the second chunk (300..599) is rate limited
+    venue.retry_after = "120"
+
+    with pytest.raises(RateLimitedError) as info:
+        backfill(adapter, store, case.market, INTERVAL, T0, now=market.clock, chunk_candles=300)
+    error = info.value
+    assert (error.service, error.status_code, error.retry_after) == (case.name, 429, 120.0)
+    assert error.retry_after_malformed is False
+    assert venue.rate_limited == 1  # raised at once: no in-request retry, no wait
+    assert stored_hours(store, case) == list(range(300))  # the first chunk is committed
+    assert row_count(db_session, case) == 300
+
+    venue.rate_limit_from_hour = None
+    venue.requests.clear()
+    resumed = backfill(adapter, store, case.market, INTERVAL, T0, now=market.clock,
+                       chunk_candles=300)
+    assert ranges(resumed) == [(299, 599)]  # resumes at the last persisted candle
+    assert min(r.first_hour for r in venue.requests) == 299  # nothing earlier fetched again
+    assert resumed.written == 300  # 300..599; 299 is unchanged
+    assert stored_hours(store, case) == list(range(600))  # final range: 0..599, no holes
+    assert row_count(db_session, case) == 600  # one row per candle: no duplicates
+    assert reader.recent_candles(case.market, INTERVAL, 1000) == [
+        expected(case, market, h) for h in range(600)]
+
 
 def test_interrupted_backfill_resumes_from_last_persisted_candle(case, store, reader, db_session):
     market = SimulatedMarket(range(900), now=at(899))

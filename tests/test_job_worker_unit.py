@@ -1,4 +1,4 @@
-"""T6.2: worker logic without a database (fakes for sessions and the repository).
+"""T6.2/T6.5: worker logic without a database (fakes for sessions and the repository).
 
 These tests prove classification, transaction use and loop behaviour. They do
 NOT prove PostgreSQL locking: FOR UPDATE SKIP LOCKED is exercised only in
@@ -10,13 +10,19 @@ import re
 import threading
 import uuid
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import (
+    IntegrityError,
+    MultipleResultsFound,
+    OperationalError,
+    ProgrammingError,
+)
 
-from backend.core.errors import ValidationError
+from backend.core.errors import ExternalServiceError, RateLimitedError, ValidationError
 from backend.database.candle_store import PostgresCandleReader
 from backend.database.repositories import job_repository
 from backend.exchanges.base import MarketType
@@ -27,7 +33,7 @@ from backend.jobs.payload import (
     canonical_payload,
     request_from_payload,
 )
-from backend.jobs.policy import InvalidTransitionError, JobStatus
+from backend.jobs.policy import InvalidTransitionError, JobStatus, RetryPolicy
 from backend.jobs.worker import Outcome, RunResult
 
 import test_job_result as sample  # real AnalysisReport built from in-memory candles
@@ -163,6 +169,9 @@ class FakeSession:
     def __exit__(self, *exc):
         self.log.append("close")
 
+    def execute(self, statement):  # the heartbeat's transaction-local lock_timeout
+        self.log.append("execute")
+
     def commit(self):
         if self.fail_commit:
             raise db_down()
@@ -178,8 +187,8 @@ class Harness:
     def __init__(self, monkeypatch, *, job_type="MARKET_ANALYSIS", payload=PAYLOAD,
                  claimed=True):
         self.log, self.calls, self.fail_commit_on = [], [], set()
-        self.complete_returns = self.fail_returns = True
-        self.complete_raises = self.fail_raises = None
+        self.complete_returns = self.fail_returns = self.requeue_returns = True
+        self.complete_raises = self.fail_raises = self.requeue_raises = None
         self.claim_raises = None
         self.sessions = 0
         self.job = SimpleNamespace(id=11, public_id=uuid.uuid4(), job_type=job_type,
@@ -188,6 +197,7 @@ class Harness:
         monkeypatch.setattr(worker, "claim_next_job", self.claim)
         monkeypatch.setattr(worker, "complete_job", self.complete)
         monkeypatch.setattr(worker, "fail_job", self.fail)
+        monkeypatch.setattr(worker, "requeue_job", self.requeue)
 
     def factory(self):
         self.sessions += 1
@@ -212,6 +222,12 @@ class Harness:
         if self.fail_raises:
             raise self.fail_raises
         return self.fail_returns
+
+    def requeue(self, session, **kw):
+        self.calls.append(("requeue", kw))
+        if self.requeue_raises:
+            raise self.requeue_raises
+        return self.requeue_returns
 
     def names(self):
         return [name for name, _ in self.calls]
@@ -323,11 +339,163 @@ def test_nul_in_the_result_is_a_serialization_failure_not_a_database_error(monke
     assert "NUL" in message and "\x00" not in message
 
 
-def test_database_error_during_analysis_records_nothing(monkeypatch):
+NO_JITTER = RetryPolicy(jitter_ratio=0)
+
+
+def _requeued(h):
+    assert h.names() == ["claim", "requeue"]
+    requeue = h.calls[1][1]
+    assert requeue["job_id"] == 11 and requeue["locked_by"] == h.calls[0][1]  # same token
+    assert 0 < len(requeue["error_message"]) <= 500
+    return requeue
+
+
+def test_transient_database_error_during_analysis_is_requeued(monkeypatch):
+    """J-5: the database answered again, so the attempt is recorded as a retry."""
     h = Harness(monkeypatch)
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()),
+                              policy=NO_JITTER)
+    assert outcome == RunResult(Outcome.RETRYING, h.job.public_id, "database_unavailable")
+    requeue = _requeued(h)
+    assert requeue["delay"] == timedelta(seconds=30)  # base delay for retry_count 0
+    assert requeue["error_code"] == "database_unavailable"
+    assert "OperationalError" in requeue["error_message"]
+    assert "UPDATE jobs" not in requeue["error_message"]  # never the SQL text
+    assert "connection refused" not in requeue["error_message"]
+    assert h.log == ["commit", "close", "commit", "close"]  # requeue in its own transaction
+
+
+@pytest.mark.parametrize("retry_count, expected", [
+    (0, timedelta(seconds=30)), (1, timedelta(seconds=60)), (2, timedelta(seconds=120))])
+def test_requeue_delay_follows_the_backoff_for_the_claimed_retry_count(
+        monkeypatch, retry_count, expected):
+    h = Harness(monkeypatch)
+    h.job.retry_count = retry_count
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()),
+                              policy=NO_JITTER)
+    assert outcome.outcome is Outcome.RETRYING
+    assert _requeued(h)["delay"] == expected
+
+
+def test_jittered_delay_uses_the_injected_rng(monkeypatch):
+    h = Harness(monkeypatch)
+    worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()), rng=lambda: 1.0)
+    assert _requeued(h)["delay"] == timedelta(seconds=33)  # 30 s +10%
+
+
+def test_retry_after_is_a_minimum_for_the_requeue_delay(monkeypatch):
+    h = Harness(monkeypatch)
+    error = RateLimitedError("Too many requests", service="BINANCE", status_code=429,
+                             retry_after=3600)
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=error), policy=NO_JITTER)
+    assert outcome == RunResult(Outcome.RETRYING, h.job.public_id, "upstream_rate_limited")
+    assert _requeued(h)["delay"] == timedelta(hours=1)  # above the 30 min backoff cap
+
+
+@pytest.mark.parametrize("error, code", [
+    (ExternalServiceError("HTTP 503", service="OKX", status_code=503), "upstream_unavailable"),
+    (TimeoutError("read timed out"), "upstream_unavailable"),
+    (OperationalError("SELECT ...", {}, type("LockNotAvailable", (Exception,), {
+        "sqlstate": "55P03"})("lock timeout")), "database_unavailable"),
+])
+def test_other_retryable_failures_are_requeued(monkeypatch, error, code):
+    h = Harness(monkeypatch)
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=error))
+    assert (outcome.outcome, outcome.error_code) == (Outcome.RETRYING, code)
+    assert _requeued(h)["error_code"] == code
+
+
+@pytest.mark.parametrize("error, code", [
+    (RateLimitedError("banned", service="BINANCE", status_code=418), "upstream_banned"),
+    (RateLimitedError("slow down", service="BINANCE", status_code=429, retry_after=7 * 3600),
+     "upstream_retry_after_exceeded"),
+    (ExternalServiceError("HTTP 400", service="OKX", status_code=400), "upstream_rejected"),
+    (ProgrammingError("SELEC 1", {}, type("SyntaxError", (Exception,), {
+        "sqlstate": "42601"})("syntax error")), "internal_error"),
+    (MultipleResultsFound("Multiple rows were found"), "internal_error"),
+])
+def test_permanent_failures_are_not_retried(monkeypatch, error, code):
+    h = Harness(monkeypatch)
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=error))
+    assert outcome == RunResult(Outcome.FAILED, h.job.public_id, code)
+    fail = _failed(h, code)
+    assert "SELEC" not in fail["error_message"]  # never the SQL text
+
+
+def test_permanent_database_error_is_not_reported_as_an_analysis_failure(monkeypatch):
+    h = Harness(monkeypatch)
+    error = ProgrammingError("SELECT secret", {"p": "hunter2"}, type(
+        "UndefinedColumn", (Exception,), {"sqlstate": "42703"})("column does not exist"))
+    worker.run_once(h.factory, "w", analyze=Analyzer(raises=error))
+    fail = _failed(h, "internal_error")
+    assert fail["error_message"] == ("ProgrammingError from UndefinedColumn (SQLSTATE 42703); "
+                                     "see worker log")
+
+
+@pytest.mark.parametrize("error", [
+    db_down(), RateLimitedError("x", service="OKX", status_code=429, retry_after=5),
+    TimeoutError("t")])
+def test_retryable_failure_with_the_budget_exhausted_is_failed_not_requeued(monkeypatch,
+                                                                          error):
+    """retry_count == max_retries: the fourth attempt failed. Never requeue (that
+    would violate ck_jobs_retries); FAILED with retry_count unchanged."""
+    h = Harness(monkeypatch)
+    h.job.retry_count = h.job.max_retries = 3
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=error))
+    assert outcome.outcome is Outcome.FAILED
+    assert h.names() == ["claim", "fail"]
+    assert "retry_count" not in h.calls[1][1]
+
+
+def test_a_job_without_retries_fails_on_its_first_retryable_failure(monkeypatch):
+    h = Harness(monkeypatch)
+    h.job.max_retries = 0
     outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()))
-    assert outcome == RunResult(Outcome.DATABASE_ERROR, h.job.public_id)
-    assert h.names() == ["claim"]  # neither FAILED nor SUCCEEDED written
+    assert (outcome.outcome, outcome.error_code) == (Outcome.FAILED, "database_unavailable")
+
+
+def test_failure_to_persist_a_requeue_leaves_the_job_running(monkeypatch):
+    """J-5: the database is still down. Roll back, record nothing, keep the lease."""
+    h = Harness(monkeypatch)
+    h.requeue_raises = db_down()
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()))
+    assert outcome == RunResult(Outcome.DATABASE_ERROR, h.job.public_id, "database_unavailable")
+    assert outcome.outcome is not Outcome.FAILED
+    assert h.names() == ["claim", "requeue"]  # no fallback FAILED write
+    assert h.log[-2:] == ["rollback", "close"]
+
+
+def test_failed_commit_of_a_requeue_is_a_database_error(monkeypatch):
+    h = Harness(monkeypatch)
+    h.fail_commit_on = {2}
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()))
+    assert outcome.outcome is Outcome.DATABASE_ERROR and h.names() == ["claim", "requeue"]
+
+
+def test_integrity_error_on_requeue_is_not_swallowed_as_failed(monkeypatch):
+    """Defensive: a requeue rejected by a CHECK is a database error (left RUNNING),
+    never a fabricated FAILED."""
+    h = Harness(monkeypatch)
+    h.requeue_raises = IntegrityError("UPDATE jobs", {}, Exception("ck_jobs_retries"))
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()))
+    assert outcome.outcome is Outcome.DATABASE_ERROR and h.names() == ["claim", "requeue"]
+
+
+def test_stale_token_on_requeue_is_lease_lost(monkeypatch):
+    h = Harness(monkeypatch)
+    h.requeue_returns = False
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer(raises=db_down()))
+    assert outcome == RunResult(Outcome.LEASE_LOST, h.job.public_id, "database_unavailable")
+    assert h.names() == ["claim", "requeue"]  # nothing else attempted
+
+
+def test_success_after_an_earlier_retry_completes(monkeypatch):
+    h = Harness(monkeypatch)
+    h.job.retry_count = 2
+    outcome = worker.run_once(h.factory, "w", analyze=Analyzer())
+    assert outcome == RunResult(Outcome.SUCCEEDED, h.job.public_id)
+    assert h.names() == ["claim", "complete"]
+    assert h.calls[1][1]["result"]["result_schema_version"] == 1
 
 
 def test_database_error_while_completing_is_not_reported_as_success(monkeypatch):
@@ -427,6 +595,13 @@ def scripted(*steps, stop=None, stop_after=None):
     return run
 
 
+def no_recovery(session_factory, **kw):
+    return []
+
+
+NO_REC = {"recover": no_recovery}  # these loop tests are about claims, not recovery
+
+
 DONE = RunResult(Outcome.SUCCEEDED, uuid.uuid4())
 IDLE = RunResult(Outcome.IDLE)
 
@@ -434,21 +609,21 @@ IDLE = RunResult(Outcome.IDLE)
 def test_idle_sleeps_for_the_poll_interval():
     stop = Stop(after=3)
     run = scripted(IDLE)
-    worker.run_worker(object(), "w", stop=stop, poll_interval=2.5, run=run)
+    worker.run_worker(object(), "w", **NO_REC, stop=stop, poll_interval=2.5, run=run)
     assert stop.waits == [2.5, 2.5, 2.5] and len(run.calls) == 3  # one claim per wait
 
 
 def test_processed_jobs_drain_without_sleeping():
     stop = Stop(after=1)
     run = scripted(DONE, DONE, DONE, IDLE)
-    worker.run_worker(object(), "w", stop=stop, poll_interval=2, run=run)
+    worker.run_worker(object(), "w", **NO_REC, stop=stop, poll_interval=2, run=run)
     assert len(run.calls) == 4 and stop.waits == [2]
 
 
 def test_database_errors_back_off_and_polling_continues():
     stop = Stop(after=3)
     run = scripted(db_down(), RunResult(Outcome.DATABASE_ERROR), DONE, IDLE)
-    last = worker.run_worker(object(), "w", stop=stop, poll_interval=1, error_backoff=7,
+    last = worker.run_worker(object(), "w", **NO_REC, stop=stop, poll_interval=1, error_backoff=7,
                              run=run)
     assert stop.waits == [7, 7, 1] and len(run.calls) == 4 and last == IDLE
 
@@ -457,29 +632,38 @@ def test_stop_before_start_claims_nothing():
     stop = Stop()
     stop.set()
     run = scripted(DONE)
-    assert worker.run_worker(object(), "w", stop=stop, run=run) is None
+    assert worker.run_worker(object(), "w", **NO_REC, stop=stop, run=run) is None
     assert run.calls == []
 
 
 def test_stop_during_a_job_finishes_it_and_claims_no_more():
     stop = Stop()
     run = scripted(DONE, DONE, stop=stop, stop_after=1)
-    assert worker.run_worker(object(), "w", stop=stop, run=run) == DONE
+    assert worker.run_worker(object(), "w", **NO_REC, stop=stop, run=run) == DONE
     assert len(run.calls) == 1 and stop.waits == []
 
 
-@pytest.mark.parametrize("step", [DONE, IDLE, RunResult(Outcome.FAILED, uuid.uuid4(), "x")])
+def test_requeued_jobs_do_not_make_the_loop_wait():
+    stop = Stop(after=1)
+    retrying = RunResult(Outcome.RETRYING, uuid.uuid4(), "database_unavailable")
+    run = scripted(retrying, DONE, IDLE)
+    worker.run_worker(object(), "w", **NO_REC, stop=stop, poll_interval=2, run=run)
+    assert len(run.calls) == 3 and stop.waits == [2]
+
+
+@pytest.mark.parametrize("step", [DONE, IDLE, RunResult(Outcome.FAILED, uuid.uuid4(), "x"),
+                                  RunResult(Outcome.RETRYING, uuid.uuid4(), "x")])
 def test_once_processes_at_most_one_job(step):
     stop = Stop()
     run = scripted(step, DONE)
-    assert worker.run_worker(object(), "w", stop=stop, once=True, run=run) == step
+    assert worker.run_worker(object(), "w", **NO_REC, stop=stop, once=True, run=run) == step
     assert len(run.calls) == 1 and stop.waits == []
 
 
 def test_once_with_a_failed_claim_returns_none_without_waiting():
     stop = Stop()
     run = scripted(db_down())
-    assert worker.run_worker(object(), "w", stop=stop, once=True, run=run) is None
+    assert worker.run_worker(object(), "w", **NO_REC, stop=stop, once=True, run=run) is None
     assert stop.waits == []
 
 
@@ -488,7 +672,8 @@ def test_real_event_wait_is_interrupted_by_stop():
     timer = threading.Timer(0.05, stop.set)
     timer.start()
     run = scripted(IDLE)
-    worker.run_worker(object(), "w", stop=stop, poll_interval=30, run=run)  # returns quickly
+    # returns quickly
+    worker.run_worker(object(), "w", **NO_REC, stop=stop, poll_interval=30, run=run)
     timer.join()
     assert len(run.calls) == 1
 
@@ -496,7 +681,7 @@ def test_real_event_wait_is_interrupted_by_stop():
 def test_non_positive_intervals_are_rejected():
     for kw in ({"poll_interval": 0}, {"error_backoff": -1}):
         with pytest.raises(ValueError):
-            worker.run_worker(object(), "w", stop=Stop(), run=scripted(IDLE), **kw)
+            worker.run_worker(object(), "w", **NO_REC, stop=Stop(), run=scripted(IDLE), **kw)
 
 
 # --- signals and CLI --------------------------------------------------------------------
@@ -516,6 +701,7 @@ def test_signals_request_a_graceful_stop_then_force(monkeypatch):
 
 @pytest.mark.parametrize("last, code", [
     (IDLE, 0), (DONE, 0), (RunResult(Outcome.FAILED, uuid.uuid4(), "x"), 0),
+    (RunResult(Outcome.RETRYING, uuid.uuid4(), "x"), 0),
     (RunResult(Outcome.DATABASE_ERROR), 1), (None, 1)])
 def test_main_once_exit_codes(monkeypatch, last, code):
     seen = {}

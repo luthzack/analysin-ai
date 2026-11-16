@@ -1,7 +1,14 @@
 """/api/v1/analysis-jobs: submit an analysis job, read its status and result (T6.1).
 
-Jobs are only queued here; executing them is the worker's job (T6.2/T6.5), so
-until a worker runs, jobs stay QUEUED and their result endpoint answers 409.
+Jobs are only queued here; executing them is the worker's job (T6.2/T6.5). Until
+a worker has finished a job, its result endpoint answers 409.
+
+`error_code` in the status response (T6.5, J-1):
+- QUEUED or RUNNING with a non-null `error_code`: the previous attempt failed with
+  a retryable error and the job is waiting for, or running, its retry;
+- FAILED with a non-null `error_code`: the job failed permanently (permanent error
+  or retries exhausted);
+- SUCCEEDED: always null (cleared on success).
 """
 
 import uuid
@@ -46,7 +53,9 @@ class AnalysisJobStatus(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
-    error_code: str | None  # set when the job FAILED
+    # FAILED: why it failed permanently. QUEUED/RUNNING: why the previous attempt
+    # failed (a retry is pending or running). SUCCEEDED: always None.
+    error_code: str | None
 
 
 class AnalysisJobResult(BaseModel):

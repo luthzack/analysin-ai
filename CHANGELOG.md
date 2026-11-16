@@ -56,6 +56,57 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T6.5, 2026-11-16)
+- **Failure classification** (`backend/jobs/policy.py`, TD-58): `classify()` gives each failed
+  attempt an error code, retryability and a storable message (no SQL, parameters, bodies or NUL;
+  ≤ 500 chars). Retryable: transient SQLSTATEs (40001, 40P01, 55P03, 57P01/02/03/05, 25P03,
+  53300, class 08), lost connections and pool timeouts (`database_unavailable`), upstream
+  5xx/timeouts (`upstream_unavailable`), HTTP 429 (`upstream_rate_limited`). Permanent: HTTP 418
+  (`upstream_banned`), other 4xx (`upstream_rejected`, the F1 fix), Retry-After above 6 h,
+  non-finite or malformed (`upstream_retry_after_exceeded`), other database errors and bugs
+  (`internal_error`), domain errors. New error codes (T6.2 had only `invalid_payload`,
+  `analysis_failed`, `result_serialization_error`, `internal_error`): `database_unavailable`,
+  `upstream_unavailable`, `upstream_rate_limited`, `upstream_banned`, `upstream_rejected`,
+  `upstream_retry_after_exceeded`, `lease_expired`.
+- **Retry decisions:** `decide_failure()` requeues a retryable failure while budget remains
+  (`retry_count` counts scheduled retries; `max_retries` 3 = four attempts) after
+  `max(backoff, Retry-After)`: backoff 30 s × 2^n, ±10 % jitter, capped at 30 min; Retry-After
+  is a minimum and never capped downward. Otherwise FAILED with `retry_count` unchanged.
+- **HTTP client** (`backend/exchanges/http.py`): strict `parse_retry_after` (integer
+  delay-seconds or HTTP-date; malformed values fail closed with `retry_after_malformed`); waits
+  in-request only for Retry-After ≤ `max_retry_after_wait` (60 s), longer requests propagate at
+  once. The API's `Retry-After` header is a whole number of seconds or omitted.
+- **Repository** (`job_repository`): `requeue_job`, `heartbeat_job`, `recover_expired_jobs`;
+  every owner write guarded by `status = 'RUNNING' AND locked_by = <token>`, times from the
+  PostgreSQL clock, `retry_count + 1` computed in SQL; recovery takes ≤ 100 expired leases per
+  transaction with `FOR UPDATE SKIP LOCKED` and re-checks holder and expiry in each UPDATE.
+- **Worker** (`backend/jobs/worker.py`, TD-59): failures go through `decide_failure` (outcome
+  `RETRYING` for a requeue); the error stays on a QUEUED job and is cleared on success; if the
+  requeue/failure/success write fails the job stays RUNNING for recovery. A `Heartbeat` thread
+  renews the 120 s lease every 30 s (own session, 5 s `lock_timeout`), signals a lost lease (no
+  outcome written) and is stopped before the outcome write and on interrupt. `run_worker`
+  recovers expired leases at startup and every 60 s; a failed recovery is retried after 5 s.
+  A forced stop (second signal) exits 130 and leaves the job RUNNING. CLI exit codes documented
+  in the module docstring (0 graceful stop or `--once` outcome; 1 `--once` without an outcome:
+  claim or outcome write failed, or stopped before the first claim; 2 invalid arguments; 130
+  forced stop).
+- **API semantics (no schema or behaviour change):** a QUEUED/RUNNING job may now have a
+  non-null `error_code` (the previous attempt failed; a retry is pending or running); FAILED
+  with `error_code` means a permanent failure; SUCCEEDED always has none.
+- **Known limitation:** the heartbeat proves the worker is alive, not that the analysis
+  progresses; an analysis blocked indefinitely in a live worker keeps its lease renewed
+  indefinitely (TD-59). A maximum execution duration or progress-based liveness is required
+  before UiPath integration or deployment.
+- Tests: 289 more than at T6.2 (suite 1155, integration 281), including real-commit
+  concurrency and lock-timeout tests on `analysin_test` with exact-key cleanup, repeated 5×, and
+  one-time mutation checks. Execution is at-least-once, not exactly-once.
+
+### Changed (T6.5)
+- `RateLimitedError` gains `retry_after_malformed`; `ExchangeHttpClient` gains
+  `max_retry_after_wait`; `decide_failure()` no longer takes `now` and returns a relative delay.
+- `invalid_payload` and `result_serialization_error` messages are prefixed with the exception
+  type; T6.2's terminal-only failure handling is replaced.
+
 ### Added (T6.2, 2026-11-16)
 - PostgreSQL job worker (`backend/jobs/worker.py`, `python -m backend.jobs.worker [--once]
   [--poll-interval SECONDS]`): one job at a time; waits 2 s when idle and 5 s after a database

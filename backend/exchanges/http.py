@@ -1,13 +1,28 @@
 """Shared HTTP client for exchange adapters: timeouts, retries, rate limiting.
 
 Retries apply to transport errors, 5xx and 429 (honouring Retry-After).
-HTTP 418 (Binance IP ban) and other 4xx are not retried.
+HTTP 418 (Binance IP ban) and other 4xx are not retried. A 429 whose
+Retry-After header is present but malformed is not retried either: the delay
+the server wants is unknown, so the error is raised with
+`retry_after_malformed=True` (fail closed, T6.5).
+A 429 asking for more than `max_retry_after_wait` seconds (default 60) is
+raised at once instead of slept on inside the request, so the caller can defer
+the work (e.g. a T6.5 job is requeued no earlier than Retry-After) instead of
+being blocked. Three independent limits, not to be confused:
+  - this client's in-request wait for Retry-After: `max_retry_after_wait` (60 s);
+  - this client's exponential backoff between attempts: `backoff_max` (30 s);
+  - jobs (backend/jobs/policy.py): backoff capped at 30 min, and Retry-After
+    honoured as a minimum up to the 6 h operational maximum.
 Error messages never include response bodies or query strings.
 """
 
 import logging
+import math
+import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -27,6 +42,7 @@ class ExchangeHttpClient:
         max_attempts: int = 4,
         backoff_base: float = 0.5,
         backoff_max: float = 30.0,
+        max_retry_after_wait: float = 60.0,
         min_request_interval: float = 0.1,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -34,11 +50,14 @@ class ExchangeHttpClient:
     ):
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
+        if not math.isfinite(max_retry_after_wait) or max_retry_after_wait < 0:
+            raise ValueError("max_retry_after_wait must be a finite number >= 0")
         self.service = service
         self._client = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
         self._max_attempts = max_attempts
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
+        self._max_retry_after_wait = max_retry_after_wait
         self._min_interval = min_request_interval
         self._sleep = sleep
         self._monotonic = monotonic
@@ -88,13 +107,25 @@ class ExchangeHttpClient:
                             status_code=status,
                         ) from None
 
-                retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                try:
+                    retry_after = parse_retry_after(response.headers.get("Retry-After"))
+                    malformed = False
+                except InvalidRetryAfterError:
+                    retry_after, malformed = None, True
                 if status == 418:
                     raise RateLimitedError(
                         f"{self.service} has banned this IP (HTTP 418) for {path}",
                         service=self.service,
                         status_code=status,
                         retry_after=retry_after,
+                    )
+                if status == 429 and malformed:
+                    raise RateLimitedError(
+                        f"{self.service} rate limit exceeded for {path} "
+                        f"(malformed Retry-After header)",
+                        service=self.service,
+                        status_code=status,
+                        retry_after_malformed=True,
                     )
                 if status == 429:
                     last_error = RateLimitedError(
@@ -103,6 +134,8 @@ class ExchangeHttpClient:
                         status_code=status,
                         retry_after=retry_after,
                     )
+                    if retry_after is not None and retry_after > self._max_retry_after_wait:
+                        raise last_error  # never retry earlier, never block for long
                     delay = retry_after if retry_after is not None else self._backoff(attempt)
                 elif status >= 500:
                     last_error = ExternalServiceError(
@@ -129,10 +162,44 @@ class ExchangeHttpClient:
         raise last_error
 
 
-def _parse_retry_after(value: str | None) -> float | None:
+class InvalidRetryAfterError(ValueError):
+    """A Retry-After header is present but is neither delay-seconds nor an HTTP-date."""
+
+
+_DELAY_SECONDS = re.compile(r"[0-9]+")
+# asctime-date (RFC 9110 5.6.7): "Sun Nov  6 08:49:37 1994", implicitly GMT.
+_ASCTIME = re.compile(
+    r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}")
+
+
+def parse_retry_after(value: str | None, *, now: datetime | None = None) -> float | None:
+    """Seconds to wait from a Retry-After header (RFC 9110 section 10.2.3).
+
+    None when the header is absent. Accepted forms: non-negative integer
+    delay-seconds ("120"), or an HTTP-date in one of the three RFC 9110 formats
+    (IMF-fixdate / RFC 850 ending in "GMT", or asctime, which is implicitly GMT);
+    a date in the past means 0. Anything else (fractions, signs, NaN, Infinity,
+    other zones or offsets, unparsable dates) raises InvalidRetryAfterError: a
+    present but malformed header is never treated as missing.
+    """
     if value is None:
         return None
+    text = value.strip()
+    if _DELAY_SECONDS.fullmatch(text):
+        seconds = int(text)
+        return float(seconds) if seconds < 10**15 else math.inf  # absurd but well-formed
+    asctime = _ASCTIME.fullmatch(text) is not None
+    if not (asctime or text.endswith(" GMT")):
+        raise InvalidRetryAfterError("Retry-After is not delay-seconds or an HTTP-date")
     try:
-        return max(0.0, float(value))
-    except ValueError:
-        return None
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        raise InvalidRetryAfterError("Retry-After is not delay-seconds or an HTTP-date") from None
+    if when is None:
+        raise InvalidRetryAfterError("Retry-After is not delay-seconds or an HTTP-date")
+    if when.tzinfo is None:
+        if not asctime:
+            raise InvalidRetryAfterError("Retry-After HTTP-date has no valid zone")
+        when = when.replace(tzinfo=UTC)  # asctime-date is GMT by definition
+    reference = datetime.now(UTC) if now is None else now
+    return max(0.0, (when - reference).total_seconds())

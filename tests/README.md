@@ -103,6 +103,29 @@ otherwise; it never claims, changes or deletes another row. Claims set a transac
 `tests/integration/test_job_worker.py` runs inside the rolled-back fixtures (nothing committed)
 and refuses to run if committed due jobs exist.
 
+## Job retry, lease and heartbeat tests (T6.5)
+
+Rolled back (nothing committed): `test_job_lease_repository.py` (requeue, heartbeat and
+recovery SQL against the constant `now()` of the outer transaction) and
+`test_job_worker_retry.py` (`run_once` retry path: backoff, four attempts, success after a
+retry, stale holders, a failed requeue).
+
+With real commits, same safety rules as the claim tests (keys `t65-lease:…`, `t65-retry:…`,
+`t65-worker:…`; each test first requires that no QUEUED or RUNNING job exists outside its own
+keys, because recovery and claims take any matching job):
+
+- `test_job_recovery_concurrency.py`: SKIP LOCKED between recoveries, heartbeat-versus-recovery
+  races (waits detected with `pg_blocking_pids`), stale holders after recovery and reclaim;
+- `test_job_worker_retry_db_errors.py`: real 55P03 lock timeouts during the analysis and during
+  the requeue (a lock held by another connection, always rolled back; the worker uses its own
+  NullPool engine with `lock_timeout = 300ms`);
+- `test_job_lease_worker.py`: the real heartbeat thread and `worker.recover` with shortened
+  leases (0.2–1 s instead of 120 s; the production values are pinned by unit tests). Conditions
+  are polled against a 20 s deadline that is only reached when the code is wrong.
+
+Worker unit tests (`test_job_worker_unit.py`, `test_job_lease_worker_unit.py`) run the
+heartbeat on a real thread with a 5 ms interval, synchronised on events.
+
 ## Migration round trip (on demand)
 
 `tests/integration/test_migration_roundtrip.py` downgrades the newest migration on

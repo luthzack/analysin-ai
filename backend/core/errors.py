@@ -66,6 +66,11 @@ class RateLimitedError(ExternalServiceError):
         service: str,
         status_code: int | None = None,
         retry_after: float | None = None,
+        retry_after_malformed: bool = False,
     ):
         super().__init__(message, service=service, status_code=status_code)
+        # Seconds the server asked us to wait (None: no usable Retry-After header).
         self.retry_after = retry_after
+        # True when a Retry-After header was present but invalid: callers must not
+        # guess a delay (T6.5 fails such a job closed instead of retrying early).
+        self.retry_after_malformed = retry_after_malformed
