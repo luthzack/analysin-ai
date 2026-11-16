@@ -6,15 +6,45 @@ Messages must never contain credentials or raw upstream response bodies.
 
 
 class AnalysinError(Exception):
-    """Base class for all application errors."""
+    """Base class for all application errors.
+
+    `code` is the stable, machine-readable error code the API layer returns;
+    subclasses override it for more specific cases.
+    """
+
+    code = "internal_error"
+    # Optional safe, structured detail for clients (API `error.details`); 4xx only.
+    details: list[dict[str, str]] | None = None
 
 
 class ValidationError(AnalysinError):
     """Input data failed domain validation."""
 
+    code = "validation_error"
+
 
 class NotFoundError(AnalysinError):
     """A requested entity does not exist."""
+
+    code = "not_found"
+
+
+class ConflictError(AnalysinError):
+    """The request conflicts with the current state of a resource (HTTP 409)."""
+
+    code = "conflict"
+
+
+class AuthenticationError(AnalysinError):
+    """Missing or invalid client credentials (HTTP 401)."""
+
+    code = "unauthorized"
+
+
+class ServiceNotConfiguredError(AnalysinError):
+    """A required server-side setting is missing; the request cannot be served (HTTP 503)."""
+
+    code = "service_not_configured"
 
 
 class ExternalServiceError(AnalysinError):

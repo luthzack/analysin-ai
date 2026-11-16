@@ -1,6 +1,6 @@
 # Task Tracker
 
-Last audit: 2026-11-15 · Evidence as of the commit that last changed this file on `main`.
+Last audit: 2026-11-16 · Evidence as of the commit that last changed this file on `main`.
 
 Statuses: NOT STARTED · IN PROGRESS · BLOCKED · COMPLETED · NEEDS VERIFICATION
 
@@ -74,7 +74,7 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 
 | ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
 |---|---|---|---|---|---|---|---|
-| T6.1 | Job repository + creation API (service layer) | High | 3 | NOT STARTED | T3.4 | — | — |
+| T6.1 | Job repository + creation API (service layer) | High | 3 | COMPLETED | T3.4 | **2026-11-16:** `backend/jobs/payload.py` (strict request schema, canonical payload `schema_version` 1, SPOT only, per-exchange symbol format and adapter interval sets), `backend/database/repositories/job_repository.py` (`INSERT … ON CONFLICT (idempotency_key) DO NOTHING RETURNING`), `backend/jobs/service.py` (create with global idempotency, status, result; owns `transaction()`; no Analysis rows), `backend/api/auth.py` (interim Bearer `SERVICE_TOKEN`), `backend/api/v1/analysis_jobs.py`. Tests pass: `tests/test_job_payload.py` (94), `tests/test_api_auth.py` (15), `tests/test_job_service_unit.py` (11), `tests/integration/test_job_service.py` (17), `tests/integration/test_analysis_jobs_api.py` (38), `tests/integration/test_job_idempotency_concurrency.py` (6: commit, conflict, rollback and 8-way barrier races plus a transaction-local `lock_timeout` check, with real commits on `analysin_test`, synchronised on `pg_blocking_pids`, exact-key cleanup; `jobs` empty afterwards; repeated 5×). One-time in-memory mutations (check-then-insert; payload comparison disabled) each failed the intended race tests. Audit corrections: an `until` whose UTC conversion overflows is a validation error (HTTP 422, not 500); `until` lower bound 2009-01-01T00:00:00Z (inclusive); the race helper releases connection A's lock on every failure path; connection B has a transaction-local 30 s `lock_timeout`; fault injection (a failed blocked-state check; A holding its lock) confirmed the failure paths terminate without hanging. *Format validation does not prove a market exists (no ExchangeMarket, T3.1).* | — |
 | T6.2 | Worker with `FOR UPDATE SKIP LOCKED` claiming; concurrency tests | Critical | 5 | NOT STARTED | T6.1 | — | — |
 | T6.3 | Job lifecycle policy: status transitions, retryable-error classification, bounded backoff with jitter, `Retry-After`, lease expiry | High | 1 | COMPLETED | — | `backend/jobs/policy.py`; `tests/test_job_policy.py` (16) pass | — |
 | T6.5 | Apply the policy in the worker/queue: persist failure decisions, reclaim expired leases | High | 2 | NOT STARTED | T6.2, T6.3 | — | — |
@@ -105,10 +105,10 @@ are defined in [MANUAL_ACTIONS.md](MANUAL_ACTIONS.md).
 
 | ID | Description | Pri | W | Status | Dependencies | Completion evidence | Remaining work |
 |---|---|---|---|---|---|---|---|
-| T9.1 | `/api/v1` routers + Pydantic request/response schemas | High | 4 | NOT STARTED | T5.*, T7.6 | Only `/`, `/health`, `/health/database` exist | — |
-| T9.2 | Authentication with scoped service tokens (hashed, rotatable) | Critical | 4 | NOT STARTED | T3.* | `SERVICE_TOKEN` setting exists but is unused | — |
-| T9.3 | Job submission and status endpoints | High | 3 | NOT STARTED | T6.1 | — | — |
-| T9.4 | Idempotency keys | High | 3 | NOT STARTED | T9.3 | — | — |
+| T9.1 | `/api/v1` routers + Pydantic request/response schemas | High | 4 | IN PROGRESS | T5.*, T7.6 | **2026-11-16:** `/api/v1` router mounted (`backend/api/v1/`) with the analysis-job endpoints and explicit response schemas (T6.1) | Market data and analysis routes (depend on T5.*, T7.6) |
+| T9.2 | Authentication with scoped service tokens (hashed, rotatable) | Critical | 4 | IN PROGRESS | T3.* | **2026-11-16, interim only (TD-47):** single `SERVICE_TOKEN` Bearer check, constant-time, fails closed with 503 when unset; protects `/api/v1/analysis-jobs*`; `tests/test_api_auth.py` + API tests | Hashed, scoped, rotatable tokens with client identities; token management (TD-45) |
+| T9.3 | Job submission and status endpoints | High | 3 | IN PROGRESS | T6.1 | **2026-11-16:** `POST /api/v1/analysis-jobs` (202 + `Location`), `GET …/{job_id}`, `GET …/{job_id}/result` implemented and tested with T6.1 | Jobs stay QUEUED until a worker exists (T6.2/T6.5); final auth (T9.2); rate limits (T9.6) |
+| T9.4 | Idempotency keys | High | 3 | IN PROGRESS | T9.3 | **2026-11-16:** required `Idempotency-Key` header, global keys, replay 200 + `Idempotent-Replayed: true`, 409 `idempotency_conflict`; concurrency-tested (TD-55) | Per-client key scoping once T9.2 introduces client identities |
 | T9.5 | Structured API errors (domain error → HTTP mapping) + request IDs | Medium | 2 | COMPLETED | — | `backend/api/errors.py` installed in `backend/main.py`; `tests/test_api_errors.py` (15) + `tests/test_api_health.py` pass: envelope for all `/api/` errors, `X-Request-ID` propagation, no internals leaked, `Retry-After` on upstream rate limits, non-API routes unchanged | Apply `ErrorResponse` to OpenAPI docs as routes are added (T9.1) |
 | T9.6 | Rate limiting + input validation limits | Medium | 2 | NOT STARTED | T9.1 | — | — |
 

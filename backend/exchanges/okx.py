@@ -41,6 +41,7 @@ _BAR = {
     "1h": "1H", "2h": "2H", "4h": "4H",
     "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "1w": "1Wutc",
 }
+SUPPORTED_INTERVALS: frozenset[str] = frozenset(_BAR)  # no "8h" on OKX
 
 
 class OkxAdapter:

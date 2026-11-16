@@ -1,16 +1,16 @@
 # Project Status — Analysin AI
 
-**Last audit:** 2026-11-15 (T3.4 job queue schema) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
+**Last audit:** 2026-11-16 (T6.1 job repository + creation API) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
 
 ## Dashboard
 
 | Measure | Value | Basis |
 |---|---|---|
-| **Overall progress (verified)** | **52%** (86 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
-| Implementation (code exists, incl. unverified) | 60% (100 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **564 tests pass, 0 skipped** · 144 integration tests run on `analysin_test`; dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-15): 564 passed, 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 144 passed; ruff clean |
-| Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); no worker or API drives it yet (Phases 6, 9) |
-| Deployment readiness | **0%** | No deployment target, CI never run, API auth not implemented |
+| **Overall progress (verified)** | **53%** (89 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
+| Implementation (code exists, incl. unverified) | 62% (103 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
+| Testing | **745 tests pass, 0 skipped** · 205 integration tests run on `analysin_test` (incl. 6 job-idempotency concurrency tests with real commits, cleaned up per key); dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-16): 745 passed, 1 deselected (on-demand round trip), 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 205 passed; ruff clean |
+| Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); no worker drives it yet (Phase 6); the `/api/v1/analysis-jobs` endpoints (T6.1) only queue jobs |
+| Deployment readiness | **0%** | No deployment target, CI never run, only interim single-token API auth (T9.2 open) |
 
 Progress formula: Σ weights of COMPLETED tasks ÷ Σ all task weights. Unverified,
 blocked, skipped or documentation-only work counts as 0.
@@ -27,7 +27,10 @@ blocked, skipped or documentation-only work counts as 0.
 - 2026-11-15: T5.7 completed (end-to-end ingestion with real adapters over deterministic HTTP
   on `analysin_test`): 49.7% (83/167).
 - 2026-11-15: T3.4 completed (job queue schema, revision `b39a531d0efa`; MA-04 decided):
-  **51.5%** (86/167).
+  51.5% (86/167).
+- 2026-11-16: T6.1 completed (job repository, idempotent creation service, `/api/v1/analysis-jobs`
+  endpoints with interim `SERVICE_TOKEN` auth): **53.3%** (89/167). T9.1–T9.4 are IN PROGRESS and
+  not counted; no worker yet, so jobs stay QUEUED.
 
 ### Verification levels (ingestion and exchanges)
 
@@ -61,13 +64,20 @@ against it. **Phase 3:** the job queue schema (T3.4) is done after the MA-04 dec
 | 3 Database architecture | 14% | — | Job queue schema done (T3.4); `exchange_markets` and re-keying (T3.1–T3.3) not started |
 | 4 Exchange integration | 40% | +11 (T4.3–T4.5) | Binance spot live-checked; Binance futures, Bybit, OKX fixture-tested (live blocked: MA-02) |
 | 5 Market data ingestion | 100% | — | Complete at deterministic level: store/reader (T5.3) and end-to-end with real adapters over simulated HTTP (T5.7); live exchange behaviour unverified (MA-02) |
-| 6 Background jobs | 7% | — | Lifecycle policy done; queue schema ready (T3.4); repository and worker next (T6.1, T6.2) |
+| 6 Background jobs | 29% | — | Lifecycle policy (T6.3) and job repository + idempotent creation service (T6.1) done; worker next (T6.2, T6.5) |
 | 7 Analysis engine | 89% | — | Done except persistence (T7.7) |
 | 8 AI interpretation | 38% | — | Core done; provider blocked (MA-03) |
-| 9 API and security | 11% | — | Error envelope + request IDs done |
+| 9 API and security | 11% | — | Error envelope + request IDs done; `/api/v1/analysis-jobs` endpoints, idempotency keys and interim `SERVICE_TOKEN` auth implemented and tested (T9.1–T9.4 IN PROGRESS, not counted) |
 | 10 UiPath integration | 0% | — | Not started |
 
-## Completed in the latest session (2026-11-15)
+## Completed in the latest session (2026-11-16)
+
+T6.1: strict analysis-job request schema and canonical payload, job repository with
+`INSERT … ON CONFLICT (idempotency_key) DO NOTHING RETURNING`, creation/status/result service,
+interim Bearer `SERVICE_TOKEN` auth, `/api/v1/analysis-jobs` endpoints; 181 new tests incl.
+concurrency races with real commits on `analysin_test` (cleaned up per reserved key).
+
+## Completed in the previous session (2026-11-15)
 
 Ingestion hardening (committed by the owner) · MA-01 test database (owner) and
 `TEST_DATABASE_URL` · T1.2 integration tests verified · T1.3/T1.4/T1.5 test DB set up and green ·
@@ -147,7 +157,7 @@ None in progress.
 verification of T1.6; MA-05 for revisions `d9b9a0043a96` and `b39a531d0efa` before any ingestion
 or job processing against the dev DB.
 
-**Claude Code, next executable task without manual actions:** the Analysis Job API v1 milestone,
-starting with T6.1 (job repository and service on the T3.4 schema: idempotent create, guarded
-status updates), then the worker (T6.2/T6.5, including the F1 4xx-is-permanent policy fix), core
-token auth (T9.2), and the `/api/v1/analysis-jobs` endpoints (T9.1/T9.3/T9.4).
+**Claude Code, next executable task without manual actions:** the worker (T6.2 claiming with
+`FOR UPDATE SKIP LOCKED`, guarded status updates; T6.5 persisting failure decisions and lease
+reclaim, including the F1 4xx-is-permanent policy fix), then final token auth (T9.2). T6.1 and
+the `/api/v1/analysis-jobs` endpoints are done; jobs stay QUEUED until the worker exists.

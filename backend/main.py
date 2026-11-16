@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.api.errors import install_error_handling
+from backend.api.v1 import router as api_v1_router
 from backend.core.config import get_settings
 from backend.core.logging import configure_logging
 from backend.database.dependencies import get_db
@@ -20,6 +21,7 @@ app = FastAPI(
     version="0.1.0"
 )
 install_error_handling(app)
+app.include_router(api_v1_router)
 
 
 @app.get("/")

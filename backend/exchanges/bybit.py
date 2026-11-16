@@ -36,6 +36,7 @@ _INTERVAL = {
     "1h": "60", "2h": "120", "4h": "240", "6h": "360", "12h": "720",
     "1d": "D", "1w": "W",
 }
+SUPPORTED_INTERVALS: frozenset[str] = frozenset(_INTERVAL)  # no "8h" on Bybit
 
 
 class BybitAdapter:

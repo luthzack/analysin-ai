@@ -17,9 +17,11 @@ from backend.core.errors import ExternalServiceError, ValidationError
 from backend.exchanges.base import InstrumentInfo, MarketType, PaginationMode, normalize_page
 from backend.exchanges.http import ExchangeHttpClient
 from backend.market.candles import Candle, validate_candle
-from backend.market.intervals import ensure_utc, from_millis, interval_delta, to_millis
+from backend.market.intervals import INTERVALS, ensure_utc, from_millis, interval_delta, to_millis
 
 EXCHANGE = "BINANCE"
+# Binance klines accept every shared interval (the interval string is sent as is).
+SUPPORTED_INTERVALS: frozenset[str] = frozenset(INTERVALS)
 
 _SPOT_LIMIT = 1000
 _FUTURES_LIMIT = 1500

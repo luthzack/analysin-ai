@@ -54,7 +54,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** Job creation, worker, status tracking, retries, scheduling, `FOR UPDATE SKIP LOCKED` claiming.
 - **Acceptance criteria:** Concurrent workers never claim the same job; expired locks are reclaimed; retries are bounded; failures recorded.
 - **Dependencies:** T3.4 (job queue schema, done); MA-04 decided 2026-11-15.
-- **Status:** PARTIAL. Job lifecycle policy (T6.3) done; job repository, worker, policy application and scheduling (T6.1, T6.2, T6.5, T6.4) not started.
+- **Status:** PARTIAL. Job lifecycle policy (T6.3) and job repository + creation service (T6.1, 2026-11-16) done; worker, policy application and scheduling (T6.2, T6.5, T6.4) not started.
 
 ## Phase 7 — Analysis engine
 - **Objectives:** Deterministic, independently testable analysis; the LLM never replaces it.
@@ -75,7 +75,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
 - **Deliverables:** `/api/v1`, scoped service tokens, job submission/status, idempotency, structured errors, rate limiting, validation.
 - **Acceptance criteria:** Unauthenticated and out-of-scope requests rejected; idempotent retries create no duplicates; documented error codes; OpenAPI published.
 - **Dependencies:** Phases 5–8.
-- **Status:** PARTIAL. Structured API errors + request IDs (T9.5) done; `/api/v1`, service tokens, job endpoints, idempotency and rate limiting (T9.1–T9.4, T9.6) not started.
+- **Status:** PARTIAL. Structured API errors + request IDs (T9.5) done; `/api/v1` routers (T9.1), service tokens (T9.2, interim single token only), job endpoints (T9.3) and idempotency keys (T9.4) in progress; rate limiting (T9.6) not started.
 
 ## Phase 10 — UiPath integration
 - **Objectives:** Let UiPath orchestrate through the API only, never PostgreSQL and never analysis logic.

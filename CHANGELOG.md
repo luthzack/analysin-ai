@@ -56,6 +56,32 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T6.1, 2026-11-16)
+- Analysis-job API (`/api/v1/analysis-jobs`), queueing only; no worker yet (T6.2/T6.5), so jobs
+  stay QUEUED:
+  - `POST /api/v1/analysis-jobs`: strict request (`backend/jobs/payload.py`): BINANCE/BYBIT/OKX,
+    SPOT only, upper-case native symbols per exchange, intervals from each adapter (no `8h` on
+    Bybit/OKX), lookback 60–1000 (default 300), optional aware `until` (UTC, from
+    2009-01-01T00:00:00Z inclusive, not in the future, not with `include_open=true`; values
+    whose UTC conversion overflows are a 422, not a 500), unknown fields rejected. Stored as a
+    canonical payload with `schema_version` 1. Required `Idempotency-Key` header: 202 +
+    `Location` for a new job, 200 + `Idempotent-Replayed: true` for a replay, 409
+    `idempotency_conflict` for a different payload.
+  - `GET /api/v1/analysis-jobs/{job_id}` (status) and `GET …/{job_id}/result` (200 only for
+    SUCCEEDED; 409 `job_not_finished` / `job_failed` / `job_cancelled`; 404 `job_not_found`,
+    also for malformed IDs). Only the public UUID is exposed.
+- Job repository (`INSERT … ON CONFLICT (idempotency_key) DO NOTHING RETURNING`) and service
+  (`backend/jobs/service.py`); global idempotency keys, READ COMMITTED (TD-55). No Analysis rows
+  are created; `analysis_id` and `result` stay NULL.
+- Interim authentication (`backend/api/auth.py`, TD-47): `Authorization: Bearer <SERVICE_TOKEN>`,
+  constant-time comparison, 401 with `WWW-Authenticate: Bearer`, 503
+  `service_auth_not_configured` when the token is unset. Final token management remains T9.2.
+- Error mapping: domain errors carry a `code`; 409 (`ConflictError`), 401
+  (`AuthenticationError`) and 503 (`ServiceNotConfiguredError`) added; existing codes unchanged.
+- Adapters expose `SUPPORTED_INTERVALS`; `registry.supported_intervals(exchange)`.
+- Tests: 181 new (120 unit, 61 integration), including concurrency races with real commits on
+  `analysin_test` that delete exactly their own reserved keys.
+
 ### Added (T3.5, partial)
 - On-demand migration round-trip test `tests/integration/test_migration_roundtrip.py` (marker
   `migration_roundtrip`, deselected by default via `tests/conftest.py`; run with

@@ -17,23 +17,26 @@ import re
 import uuid
 from typing import Any
 
-from fastapi import FastAPI, Request
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.core.errors import (
     AnalysinError,
+    AuthenticationError,
+    ConflictError,
     ExternalServiceError,
     NotFoundError,
     RateLimitedError,
+    ServiceNotConfiguredError,
     ValidationError,
 )
+from fastapi import FastAPI, Request
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -78,10 +81,18 @@ def _is_api(request: Request) -> bool:
 
 
 def _map_domain_error(exc: AnalysinError) -> tuple[int, str, str, dict[str, str] | None]:
+    # Specific subclasses carry their own `code` (e.g. "job_not_found",
+    # "idempotency_conflict"); the base classes keep their historical codes.
     if isinstance(exc, ValidationError):
-        return 422, "validation_error", str(exc), None
+        return 422, exc.code, str(exc), None
     if isinstance(exc, NotFoundError):
-        return 404, "not_found", str(exc), None
+        return 404, exc.code, str(exc), None
+    if isinstance(exc, ConflictError):
+        return 409, exc.code, str(exc), None
+    if isinstance(exc, AuthenticationError):
+        return 401, exc.code, str(exc), {"WWW-Authenticate": "Bearer"}
+    if isinstance(exc, ServiceNotConfiguredError):
+        return 503, exc.code, str(exc), None
     if isinstance(exc, RateLimitedError):
         headers = {"Retry-After": str(int(exc.retry_after))} if exc.retry_after else None
         return 503, "upstream_rate_limited", f"{exc.service} is rate limiting requests", headers
@@ -115,7 +126,8 @@ def install_error_handling(app: FastAPI) -> None:
         if status >= 500:
             logger.error("Request failed: %s", type(exc).__name__,
                          extra={"request_id": request_id(request), "path": request.url.path})
-        return _error(request, status, code, message, headers=headers)
+        details = getattr(exc, "details", None) if status < 500 else None
+        return _error(request, status, code, message, details=details, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError):

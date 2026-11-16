@@ -79,6 +79,17 @@ If the WSL or gateway address changes after a reboot, both the dev and the
 test connections fail until `listen_addresses` and the `pg_hba.conf` rules are
 updated (see MANUAL_ACTIONS OP-02).
 
+## Job idempotency concurrency tests
+
+`tests/integration/test_job_idempotency_concurrency.py` (part of `pytest -m integration`)
+needs real commits on separate connections, so it does not use the rollback fixtures. It
+checks that the engine and `current_database()` are `analysin_test` before writing, reserves
+its own keys (`t61-concurrency:<run uuid>:<label>`) and, in a fixture finaliser, deletes
+exactly those keys: never `DELETE FROM jobs`, never by status, date or prefix. Cleanup checks
+the deleted rows and the remaining count; if it fails it raises with the exact keys to inspect.
+Leftovers from other runs are never deleted. After a run `jobs` must be empty (the migration
+round trip and the T3.4 downgrade guard require it).
+
 ## Migration round trip (on demand)
 
 `tests/integration/test_migration_roundtrip.py` downgrades the newest migration on
