@@ -15,6 +15,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from pydantic import ValidationError as PydanticValidationError
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -64,6 +65,12 @@ class IdempotencyKeyRequiredError(ValidationError):
 
 class InvalidIdempotencyKeyError(ValidationError):
     code = "invalid_idempotency_key"
+
+
+class InvalidStoredPayloadError(ValidationError):
+    """A stored job's type or payload is not a valid canonical analysis request (T6.2)."""
+
+    code = "invalid_payload"
 
 
 def validate_idempotency_key(key: str | None) -> str:
@@ -151,3 +158,32 @@ def canonical_payload(request: AnalysisJobRequest) -> dict[str, Any]:
                   else request.until.astimezone(UTC).strftime(_CANONICAL_UNTIL_FORMAT)),
         "include_open": request.include_open,
     }
+
+
+def request_from_payload(job_type: str, payload: Any) -> AnalysisJobRequest:
+    """Re-validate a stored job (worker, T6.2): the inverse of canonical_payload().
+
+    The payload must be an object with `schema_version` 1 that passes the same
+    strict AnalysisJobRequest validation as the API and is exactly the canonical
+    form of the resulting request (so nothing was stored in another shape). The
+    stored payload is never modified. Raises InvalidStoredPayloadError.
+    """
+    if job_type != JOB_TYPE:
+        raise InvalidStoredPayloadError(f"unsupported job_type {job_type!r}")
+    if not isinstance(payload, dict):
+        raise InvalidStoredPayloadError("payload must be a JSON object")
+    version = payload.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise InvalidStoredPayloadError(
+            f"unsupported payload schema_version {version!r} (expected {SCHEMA_VERSION})")
+    fields = {name: value for name, value in payload.items() if name != "schema_version"}
+    try:
+        request = AnalysisJobRequest.model_validate(fields)
+    except PydanticValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc']) or 'payload'}: {error['msg']}"
+            for error in exc.errors(include_url=False, include_input=False))
+        raise InvalidStoredPayloadError(f"invalid payload: {problems}"[:500]) from None
+    if canonical_payload(request) != payload:
+        raise InvalidStoredPayloadError("payload is not in canonical form")
+    return request

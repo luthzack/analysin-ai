@@ -1,1 +1,1 @@
-"""Background job processing (policy now; PostgreSQL queue and worker in Phase 6)."""
+"""Background job processing: lifecycle policy, creation (T6.1) and the PostgreSQL worker (T6.2)."""

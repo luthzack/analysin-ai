@@ -90,6 +90,19 @@ the deleted rows and the remaining count; if it fails it raises with the exact k
 Leftovers from other runs are never deleted. After a run `jobs` must be empty (the migration
 round trip and the T3.4 downgrade guard require it).
 
+## Job claim concurrency tests
+
+`tests/integration/test_job_claim_concurrency.py` (part of `pytest -m integration`) proves
+`FOR UPDATE SKIP LOCKED` across independent connections with real commits, using the same
+safety rules as the idempotency tests: `analysin_test` checked first, keys reserved per test
+(`t62-claim:<run uuid>:<n>`, reserved only once committed), exact-key cleanup in a fixture
+finaliser with the deleted count checked. A claim takes **any** due job, so each test first
+requires that no due QUEUED job exists outside its own keys and fails before claiming
+otherwise; it never claims, changes or deletes another row. Claims set a transaction-local
+`lock_timeout`, so a claim that waits for a lock fails instead of hanging.
+`tests/integration/test_job_worker.py` runs inside the rolled-back fixtures (nothing committed)
+and refuses to run if committed due jobs exist.
+
 ## Migration round trip (on demand)
 
 `tests/integration/test_migration_roundtrip.py` downgrades the newest migration on

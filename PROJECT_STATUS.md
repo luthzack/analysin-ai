@@ -1,15 +1,15 @@
 # Project Status — Analysin AI
 
-**Last audit:** 2026-11-16 (T6.1 job repository + creation API) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
+**Last audit:** 2026-11-16 (T6.2 job worker + atomic claiming) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
 
 ## Dashboard
 
 | Measure | Value | Basis |
 |---|---|---|
-| **Overall progress (verified)** | **53%** (89 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
-| Implementation (code exists, incl. unverified) | 62% (103 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **745 tests pass, 0 skipped** · 205 integration tests run on `analysin_test` (incl. 6 job-idempotency concurrency tests with real commits, cleaned up per key); dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-16): 745 passed, 1 deselected (on-demand round trip), 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 205 passed; ruff clean |
-| Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); no worker drives it yet (Phase 6); the `/api/v1/analysis-jobs` endpoints (T6.1) only queue jobs |
+| **Overall progress (verified)** | **56%** (94 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
+| Implementation (code exists, incl. unverified) | 65% (108 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
+| Testing | **866 tests pass, 0 skipped** · 234 integration tests run on `analysin_test` (incl. 6 job-idempotency and 6 job-claim concurrency tests with real commits, cleaned up per key); dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-16): 866 passed, 1 deselected (on-demand round trip), 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 234 passed; ruff clean |
+| Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); the worker (T6.2) runs queued analysis jobs on stored candles end to end on `analysin_test` (no ingestion step; no retries or lease recovery yet, T6.5) |
 | Deployment readiness | **0%** | No deployment target, CI never run, only interim single-token API auth (T9.2 open) |
 
 Progress formula: Σ weights of COMPLETED tasks ÷ Σ all task weights. Unverified,
@@ -31,6 +31,9 @@ blocked, skipped or documentation-only work counts as 0.
 - 2026-11-16: T6.1 completed (job repository, idempotent creation service, `/api/v1/analysis-jobs`
   endpoints with interim `SERVICE_TOKEN` auth): **53.3%** (89/167). T9.1–T9.4 are IN PROGRESS and
   not counted; no worker yet, so jobs stay QUEUED.
+- 2026-11-16: T6.2 completed (worker with atomic `FOR UPDATE SKIP LOCKED` claiming, fencing
+  tokens, guarded finalisation, terminal failures): **56.3%** (94/167). T6.5 (retries, lease
+  recovery, heartbeat) not started.
 
 ### Verification levels (ingestion and exchanges)
 
@@ -64,13 +67,22 @@ against it. **Phase 3:** the job queue schema (T3.4) is done after the MA-04 dec
 | 3 Database architecture | 14% | — | Job queue schema done (T3.4); `exchange_markets` and re-keying (T3.1–T3.3) not started |
 | 4 Exchange integration | 40% | +11 (T4.3–T4.5) | Binance spot live-checked; Binance futures, Bybit, OKX fixture-tested (live blocked: MA-02) |
 | 5 Market data ingestion | 100% | — | Complete at deterministic level: store/reader (T5.3) and end-to-end with real adapters over simulated HTTP (T5.7); live exchange behaviour unverified (MA-02) |
-| 6 Background jobs | 29% | — | Lifecycle policy (T6.3) and job repository + idempotent creation service (T6.1) done; worker next (T6.2, T6.5) |
+| 6 Background jobs | 64% | — | Lifecycle policy (T6.3), job creation (T6.1) and worker with atomic claiming (T6.2) done; retries, lease recovery and heartbeat (T6.5) and scheduling (T6.4) not started |
 | 7 Analysis engine | 89% | — | Done except persistence (T7.7) |
 | 8 AI interpretation | 38% | — | Core done; provider blocked (MA-03) |
 | 9 API and security | 11% | — | Error envelope + request IDs done; `/api/v1/analysis-jobs` endpoints, idempotency keys and interim `SERVICE_TOKEN` auth implemented and tested (T9.1–T9.4 IN PROGRESS, not counted) |
 | 10 UiPath integration | 0% | — | Not started |
 
 ## Completed in the latest session (2026-11-16)
+
+T6.2: PostgreSQL job worker (`backend/jobs/worker.py`, `python -m backend.jobs.worker`): atomic
+claiming with `FOR UPDATE SKIP LOCKED` in its own committed transaction, a fencing token per
+claim, stored-payload re-validation, `analyze_market` on stored candles, result schema 1, guarded
+SUCCEEDED/FAILED finalisation (terminal failures, no retry), database errors leave jobs RUNNING;
+121 new tests incl. claim races with real commits on `analysin_test` (cleaned up per reserved
+key). Review hardening: success clears stale error fields, NUL characters rejected in
+results, exact `as_of` semantics, explicit decision for every `AnalysisReport` field. Retries,
+lease recovery and heartbeat remain T6.5.
 
 T6.1: strict analysis-job request schema and canonical payload, job repository with
 `INSERT … ON CONFLICT (idempotency_key) DO NOTHING RETURNING`, creation/status/result service,
@@ -148,6 +160,11 @@ None in progress.
   test's outer transaction (rolled back for isolation), that a failed request persists nothing,
   and resume without duplicates. It does not prove a real `COMMIT` reaching durable storage,
   survival of a process or machine crash, or recovery after a database failure.
+- The worker (T6.2) has no heartbeat, lease recovery or retries (T6.5): a job whose worker
+  crashes, or whose finalisation hits a database error, stays RUNNING; transient analysis
+  failures are recorded as terminal FAILED. Do not deploy it before T6.5 (and MA-05/MA-07).
+- The worker only analyses candles already stored; a market that has never been synced fails
+  with `analysis_failed` ("No closed candles"). There is no ingestion step in a job (T6.4).
 - Legacy `scripts/test_*.py` still write to the dev DB if explicitly opted in
   (`ANALYSIN_ALLOW_DEV_DB_WRITES=1`).
 
@@ -157,7 +174,8 @@ None in progress.
 verification of T1.6; MA-05 for revisions `d9b9a0043a96` and `b39a531d0efa` before any ingestion
 or job processing against the dev DB.
 
-**Claude Code, next executable task without manual actions:** the worker (T6.2 claiming with
-`FOR UPDATE SKIP LOCKED`, guarded status updates; T6.5 persisting failure decisions and lease
-reclaim, including the F1 4xx-is-permanent policy fix), then final token auth (T9.2). T6.1 and
-the `/api/v1/analysis-jobs` endpoints are done; jobs stay QUEUED until the worker exists.
+**Claude Code, next executable task without manual actions:** T6.5 (apply `decide_failure()` in
+the worker: retries with backoff, lease recovery for expired RUNNING jobs, heartbeat/lease
+renewal, database-error classification, the F1 4xx-is-permanent policy fix), then final token
+auth (T9.2). T6.1 and T6.2 are done: queued jobs are executed by the worker (terminal failures
+only).

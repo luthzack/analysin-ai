@@ -56,6 +56,34 @@ hashes refer to `main`.
   API for order and bounds; no adapter removed duplicates.
 
 
+### Added (T6.2, 2026-11-16)
+- PostgreSQL job worker (`backend/jobs/worker.py`, `python -m backend.jobs.worker [--once]
+  [--poll-interval SECONDS]`): one job at a time; waits 2 s when idle and 5 s after a database
+  error (no busy loop); SIGINT/SIGTERM finish the current job and start no new claim.
+- Atomic claiming (`job_repository.claim_next_job`): `FOR UPDATE SKIP LOCKED` CTE ordered by
+  `priority, run_after, id`, outer status guard, `started_at` kept on re-claim; committed in
+  its own short transaction before any work (TD-56).
+- Fencing: a `locked_by` token unique per claim (`hostname:pid:nonce`); `complete_job` and
+  `fail_job` are single UPDATEs guarded by `status = 'RUNNING' AND locked_by = <token>` that
+  clear the lease; a stale worker's finalisation changes nothing.
+- Execution: the stored payload is re-validated (`payload.request_from_payload`: schema 1,
+  strict, canonical), then `analyze_market` runs on stored candles (no ingestion, no LLM, no
+  Analysis row). Result schema 1 (`backend/jobs/result.py`, TD-57); NaN/∞ and non-JSON values
+  are rejected.
+- Failures are terminal FAILED without retry: `invalid_payload`, `analysis_failed`,
+  `result_serialization_error`, `internal_error`. Database errors are never recorded as job
+  failures: the job stays RUNNING. Retries, lease recovery and heartbeat remain T6.5; the
+  worker is not production-ready without them.
+- Review hardening: `complete_job` also clears `error_code`/`error_message` (an earlier
+  attempt's error can no longer block SUCCEEDED once T6.5 requeues); the serializer rejects NUL
+  characters (PostgreSQL cannot store them; such a result is now FAILED
+  `result_serialization_error` instead of a database error leaving the job RUNNING); `as_of`
+  documented exactly (end of the last candle's interval, `open_time + interval`, not its
+  `close_time`; `evidence.as_of` is its open time); every `AnalysisReport` field has an explicit
+  serializer decision (`market`/`interval` via `evidence`, checked equal). Schema 1 unchanged.
+- Tests: 121 new (92 unit, 29 integration), including claim races with real commits on
+  `analysin_test` that delete exactly their own reserved keys.
+
 ### Added (T6.1, 2026-11-16)
 - Analysis-job API (`/api/v1/analysis-jobs`), queueing only; no worker yet (T6.2/T6.5), so jobs
   stay QUEUED:
