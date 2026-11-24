@@ -36,7 +36,16 @@ Separation of concerns:
 - **AI** only interprets an `EvidencePack` built by the analysis engine. Output
   must cite fact IDs, may not introduce numbers absent from the evidence, and
   may not present forecasts as certain; violations are rejected.
-- **UiPath** (planned) will use the versioned REST API only, never PostgreSQL.
+- **UiPath** orchestrates screenshot workflow runs (`WorkflowRun.xaml` in the separate
+  `AnalysinRobot` project): it claims a run, triggers chart extraction, waits for the website user's
+  confirmation, submits the analysis job, triggers intelligence collection and the AI
+  interpretation, and posts the unified report. It uses the versioned REST API only (robot-only
+  token), never PostgreSQL. See `D:\AnalysinRobot\README.md` and `docs/WORKFLOW_RUNS.md`.
+- **Intelligence** (`backend/intelligence/`) collects project data (CoinPaprika, optional),
+  publisher RSS headlines and rule-based geopolitical context per run, with sources and gaps.
+  X/social data is not collected (access not verified).
+- **Impact measurement:** `docs/IMPACT_MEASUREMENT.md` (observed run timings; manual baseline
+  not yet measured).
 
 ## Setup
 

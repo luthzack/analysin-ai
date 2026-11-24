@@ -2,6 +2,11 @@
 
 Superseded by the pytest suite in tests/. It refuses to run unless explicitly
 opted in:  ANALYSIN_ALLOW_DEV_DB_WRITES=1 python -m scripts.<name>
+
+OUTDATED SCHEMA: written for market_candles keyed by (exchange, market_type, symbol).
+Since revision 7c3e5a9d2b41 (T3.2) candles are keyed by exchange_market_id, so this
+script no longer matches the repository API or the schema and is expected to fail if
+opted in. Not maintained; use tests/integration/test_candle_repository.py instead.
 """
 
 import os

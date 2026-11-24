@@ -9,6 +9,13 @@ a worker has finished a job, its result endpoint answers 409.
 - FAILED with a non-null `error_code`: the job failed permanently (permanent error
   or retries exhausted);
 - SUCCEEDED: always null (cleared on success).
+
+Screenshot reference (T-SS2): an optional `screenshot_id` (from POST
+/api/v1/screenshots) must be 64 lowercase hex characters (422 invalid_request)
+and must exist in the configured screenshot storage (404 screenshot_not_found;
+503 screenshot_storage_unavailable when storage is not usable). It is checked
+before the job is created or an idempotent replay is looked up. Without a
+screenshot, nothing here touches screenshot storage.
 """
 
 import uuid
@@ -19,8 +26,9 @@ from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from backend.api.auth import require_service_token
+from backend.api.auth import require_service_or_robot_token
 from backend.api.errors import ErrorResponse
+from backend.core.config import Settings, get_settings
 from backend.database.dependencies import get_db
 from backend.jobs.payload import AnalysisJobRequest
 from backend.jobs.policy import JobStatus
@@ -30,6 +38,7 @@ from backend.jobs.service import (
     get_analysis_job,
     get_analysis_job_result,
 )
+from backend.screenshots.storage import open_store
 
 
 PATH = "/api/v1/analysis-jobs"
@@ -38,7 +47,7 @@ REPLAYED_HEADER = "Idempotent-Replayed"
 router = APIRouter(
     prefix="/analysis-jobs",
     tags=["analysis-jobs"],
-    dependencies=[Depends(require_service_token)],
+    dependencies=[Depends(require_service_or_robot_token)],
     responses={
         401: {"model": ErrorResponse, "description": "Missing or invalid bearer token"},
         422: {"model": ErrorResponse, "description": "Invalid request"},
@@ -78,6 +87,7 @@ def _status(job: JobSnapshot) -> AnalysisJobStatus:
     responses={
         200: {"model": AnalysisJobStatus,
               "description": f"Idempotent replay ({REPLAYED_HEADER}: true)"},
+        404: {"model": ErrorResponse, "description": "screenshot_not_found"},
         409: {"model": ErrorResponse, "description": "idempotency_conflict"},
     },
 )
@@ -86,7 +96,11 @@ def submit_analysis_job(
     response: Response,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AnalysisJobStatus:
+    if request.screenshot_id is not None:
+        # Raises ScreenshotNotFoundError (404) or ScreenshotStorageUnavailableError (503).
+        open_store(settings.SCREENSHOT_STORAGE_DIR).get(request.screenshot_id)
     creation = create_analysis_job(db, request, idempotency_key)
     if creation.created:
         response.status_code = 202

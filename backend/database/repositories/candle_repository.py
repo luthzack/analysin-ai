@@ -1,22 +1,31 @@
+"""market_candles persistence (T2.5, re-keyed in T3.2). Flush-only (TD-17).
+
+A candle is identified by (exchange_market_id, interval, open_time). Every
+function takes the market as `exchange_market_id`: either an integer id or a SQL
+expression yielding it (e.g. `exchange_market_repository.exchange_market_id_subquery`,
+which lets a read resolve the market in the same statement).
+"""
+
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import and_, func, not_, select, tuple_
+from sqlalchemy import ColumnElement, ScalarSelect, and_, func, not_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.database.models.market_candle import MarketCandle
 
+MarketId = int | ScalarSelect[int] | ColumnElement[int]
 
-IDENTITY_COLUMNS = ("exchange", "market_type", "symbol", "interval", "open_time")
+IDENTITY_COLUMNS = ("exchange_market_id", "interval", "open_time")
 VALUE_COLUMNS = (
     "close_time", "open", "high", "low", "close",
     "base_volume", "quote_volume", "trade_count", "is_closed",
 )
 REQUIRED_COLUMNS = IDENTITY_COLUMNS + VALUE_COLUMNS
 
-# PostgreSQL allows at most 65,535 bind parameters per statement; with 14
-# columns per row, 1,000 rows (14,000 parameters) stays far below that.
+# PostgreSQL allows at most 65,535 bind parameters per statement; with 12
+# columns per row, 1,000 rows (12,000 parameters) stays far below that.
 UPSERT_CHUNK_ROWS = 1_000
 
 
@@ -56,7 +65,7 @@ def build_upsert_statement(rows: Sequence[Mapping[str, Any]]):
         tuple_(*(excluded[c] for c in VALUE_COLUMNS))
     )
     return statement.on_conflict_do_update(
-        constraint="uq_market_candle_identity",
+        constraint="uq_market_candles_identity",
         set_={**{c: excluded[c] for c in VALUE_COLUMNS}, "retrieved_at": func.now()},
         where=and_(not_(stored_closed_incoming_open), values_changed),
     )
@@ -87,9 +96,7 @@ def upsert_candles(
 
 def get_candles(
     db: Session,
-    exchange: str,
-    market_type: str,
-    symbol: str,
+    exchange_market_id: MarketId,
     interval: str,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
@@ -98,12 +105,7 @@ def get_candles(
 
     statement = (
         select(MarketCandle)
-        .where(
-            MarketCandle.exchange == exchange,
-            MarketCandle.market_type == market_type,
-            MarketCandle.symbol == symbol,
-            MarketCandle.interval == interval,
-        )
+        .where(_identity_filter(exchange_market_id, interval))
     )
 
     if start_time is not None:
@@ -129,20 +131,13 @@ def get_candles(
 
 def get_latest_candle(
     db: Session,
-    exchange: str,
-    market_type: str,
-    symbol: str,
+    exchange_market_id: MarketId,
     interval: str,
 ) -> MarketCandle | None:
 
     statement = (
         select(MarketCandle)
-        .where(
-            MarketCandle.exchange == exchange,
-            MarketCandle.market_type == market_type,
-            MarketCandle.symbol == symbol,
-            MarketCandle.interval == interval,
-        )
+        .where(_identity_filter(exchange_market_id, interval))
         .order_by(MarketCandle.open_time.desc())
         .limit(1)
     )
@@ -155,30 +150,26 @@ def get_latest_candle(
 CANDLE_VALUE_COLUMNS = ("open_time",) + VALUE_COLUMNS
 
 
-def _identity_filter(exchange: str, market_type: str, symbol: str, interval: str):
+def _identity_filter(exchange_market_id: MarketId, interval: str):
     return and_(
-        MarketCandle.exchange == exchange,
-        MarketCandle.market_type == market_type,
-        MarketCandle.symbol == symbol,
+        MarketCandle.exchange_market_id == exchange_market_id,
         MarketCandle.interval == interval,
     )
 
 
 def get_latest_open_time(
-    db: Session, exchange: str, market_type: str, symbol: str, interval: str
+    db: Session, exchange_market_id: MarketId, interval: str
 ) -> datetime | None:
     """Open time of the newest stored candle for this identity, or None."""
     statement = select(func.max(MarketCandle.open_time)).where(
-        _identity_filter(exchange, market_type, symbol, interval)
+        _identity_filter(exchange_market_id, interval)
     )
     return db.scalar(statement)
 
 
 def get_open_times_between(
     db: Session,
-    exchange: str,
-    market_type: str,
-    symbol: str,
+    exchange_market_id: MarketId,
     interval: str,
     start_time: datetime,
     end_time: datetime,
@@ -187,7 +178,7 @@ def get_open_times_between(
     statement = (
         select(MarketCandle.open_time)
         .where(
-            _identity_filter(exchange, market_type, symbol, interval),
+            _identity_filter(exchange_market_id, interval),
             MarketCandle.open_time >= start_time,
             MarketCandle.open_time <= end_time,
         )
@@ -198,9 +189,7 @@ def get_open_times_between(
 
 def get_recent_candle_rows(
     db: Session,
-    exchange: str,
-    market_type: str,
-    symbol: str,
+    exchange_market_id: MarketId,
     interval: str,
     limit: int,
     open_time_at_most: datetime | None = None,
@@ -209,7 +198,7 @@ def get_recent_candle_rows(
     returned oldest first, as plain mappings of CANDLE_VALUE_COLUMNS."""
     if limit <= 0:
         raise ValueError("limit must be greater than zero")
-    conditions = [_identity_filter(exchange, market_type, symbol, interval)]
+    conditions = [_identity_filter(exchange_market_id, interval)]
     if open_time_at_most is not None:
         conditions.append(MarketCandle.open_time <= open_time_at_most)
     table = MarketCandle.__table__.c

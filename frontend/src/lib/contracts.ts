@@ -1,0 +1,593 @@
+/*
+ * TypeScript mirrors of the Analysin API contracts the dashboard consumes.
+ * Nothing here calls the API. Sources of truth (backend):
+ *
+ * - backend/jobs/payload.py                  AnalysisJobRequest, body of POST /api/v1/analysis-jobs
+ * - backend/api/v1/analysis_jobs.py          AnalysisJobStatus (GET /api/v1/analysis-jobs/{job_id})
+ *                                            AnalysisJobResult (GET /api/v1/analysis-jobs/{job_id}/result)
+ * - backend/jobs/result.py                   result object, schema versions 1 and 2
+ * - backend/jobs/policy.py                   job statuses and failure codes
+ * - backend/api/v1/screenshots.py            ScreenshotInfo, ScreenshotUpload
+ * - backend/api/v1/screenshot_extraction.py  ScreenshotExtraction (POST …/{screenshot_id}/extraction)
+ * - backend/vision/schema.py                 VisionExtraction
+ * - backend/api/errors.py                    ApiErrorEnvelope
+ * - backend/api/v1/interpretation.py         JobInterpretation (POST …/{job_id}/interpretation)
+ * - backend/workflows/schema.py, backend/api/v1/workflow_runs.py
+ *                                            WorkflowRun (/api/v1/workflow-runs, website endpoints only)
+ * - backend/workflows/report.py              UnifiedReport v1 (GET …/workflow-runs/{run_id}/report)
+ *
+ * Every route requires a bearer service token, so calls are made from the
+ * server (src/lib/server/analysin-api.ts); the token never reaches the browser.
+ * POST /api/v1/analysis-jobs also requires an Idempotency-Key header.
+ */
+
+export const API_PATHS = {
+  submit: "POST /api/v1/analysis-jobs",
+  status: "GET /api/v1/analysis-jobs/{job_id}",
+  result: "GET /api/v1/analysis-jobs/{job_id}/result",
+  upload: "POST /api/v1/screenshots",
+  screenshot: "GET /api/v1/screenshots/{screenshot_id}",
+  extraction: "POST /api/v1/screenshots/{screenshot_id}/extraction",
+  interpretation: "POST /api/v1/analysis-jobs/{job_id}/interpretation",
+  createRun: "POST /api/v1/workflow-runs",
+  run: "GET /api/v1/workflow-runs/{run_id}",
+  confirmRun: "POST /api/v1/workflow-runs/{run_id}/confirm",
+  cancelRun: "POST /api/v1/workflow-runs/{run_id}/cancel",
+  runReport: "GET /api/v1/workflow-runs/{run_id}/report",
+} as const;
+
+export const JOB_STATUSES = ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+export const EXCHANGES = ["BINANCE", "BYBIT", "OKX"] as const;
+export type Exchange = (typeof EXCHANGES)[number];
+
+/** Only spot markets are accepted by the API today. */
+export type MarketType = "SPOT";
+
+export const INTERVALS = [
+  "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "1w",
+] as const;
+export type Interval = (typeof INTERVALS)[number];
+
+/** Bybit and OKX have no 8h candles (backend/exchanges/*.py). */
+export const SUPPORTED_INTERVALS: Record<Exchange, readonly Interval[]> = {
+  BINANCE: INTERVALS,
+  BYBIT: INTERVALS.filter((interval) => interval !== "8h"),
+  OKX: INTERVALS.filter((interval) => interval !== "8h"),
+};
+
+export const LOOKBACK = { min: 60, max: 1000, default: 300 } as const;
+
+/** Native symbol formats: upper case, bounded length. */
+export const SYMBOL_PATTERNS: Record<Exchange, RegExp> = {
+  BINANCE: /^[A-Z0-9]{2,20}$/,
+  BYBIT: /^[A-Z0-9]{2,20}$/,
+  OKX: /^[A-Z0-9]{1,15}-[A-Z0-9]{1,15}$/,
+};
+
+export const SYMBOL_EXAMPLES: Record<Exchange, string> = {
+  BINANCE: "BTCUSDT",
+  BYBIT: "BTCUSDT",
+  OKX: "BTC-USDT",
+};
+
+/** Body of POST /api/v1/analysis-jobs. Unknown fields are rejected. */
+export type AnalysisJobRequest = {
+  exchange: Exchange;
+  market_type: MarketType;
+  symbol: string;
+  interval: Interval;
+  /** Closed candles to analyse, 60–1000 (default 300). */
+  lookback: number;
+  /** ISO 8601 with offset; point-in-time cutoff. Not in the future, not with include_open. */
+  until: string | null;
+  include_open: boolean;
+  /**
+   * Reference to a screenshot from POST /api/v1/screenshots (64 lowercase hex
+   * characters). Not an analysis parameter; a job with one gets result schema 2.
+   */
+  screenshot_id?: string | null;
+};
+
+export type AnalysisJobStatus = {
+  job_id: string;
+  status: JobStatus;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  /**
+   * FAILED: why the job failed permanently. QUEUED/RUNNING: why the previous
+   * attempt failed (a retry is pending or running). SUCCEEDED: always null.
+   */
+  error_code: string | null;
+};
+
+export type Trend = "UPTREND" | "DOWNTREND" | "RANGE" | "INSUFFICIENT_DATA";
+
+export type Snapshot = {
+  symbol: string;
+  candles: number;
+  close: number;
+  trend: Trend;
+  rsi: number | null;
+  /** ATR(14) as a percentage of the close. */
+  atr_pct: number | null;
+  /** Last volume / 20-bar average volume. */
+  volume_ratio: number | null;
+  recent_divergences: string[];
+  recent_patterns: string[];
+};
+
+export type Fact = {
+  /** Stable within a pack: "F1", "F2", … */
+  id: string;
+  category: string;
+  /** Generated by the analysis engine, never by a language model. */
+  statement: string;
+  /** The calculation that produced it, e.g. "rsi(14)". */
+  source: string;
+  values: Record<string, number>;
+};
+
+export type EvidencePack = {
+  symbol: string;
+  exchange: Exchange;
+  market_type: MarketType;
+  interval: Interval;
+  /** Open time of the last analysed candle. */
+  as_of: string;
+  candle_count: number;
+  facts: Fact[];
+  /** Evidence the system knows it does not have. */
+  known_gaps: string[];
+  parameters: Record<string, number>;
+};
+
+/** `result` of a SUCCEEDED job, schema version 1. */
+export type AnalysisResultV1 = {
+  result_schema_version: 1;
+  /** End of the last analysed candle's interval. */
+  as_of: string;
+  candle_count: number;
+  snapshot: Snapshot;
+  evidence: EvidencePack;
+  warnings: string[];
+};
+
+/**
+ * `result` of a SUCCEEDED job that had a screenshot attached, schema version 2:
+ * exactly schema 1 plus the screenshot reference. It says nothing about the
+ * chart's contents.
+ */
+export type AnalysisResultV2 = Omit<AnalysisResultV1, "result_schema_version"> & {
+  result_schema_version: 2;
+  screenshot: { screenshot_id: string };
+};
+
+export type AnalysisResult = AnalysisResultV1 | AnalysisResultV2;
+
+export type AnalysisJobResult = {
+  job_id: string;
+  status: JobStatus;
+  completed_at: string | null;
+  result: AnalysisResult;
+};
+
+/* ------------------------------------------------------------------------- */
+/* Screenshots                                                                */
+/* ------------------------------------------------------------------------- */
+
+export const SCREENSHOT_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export type ScreenshotMediaType = (typeof SCREENSHOT_MEDIA_TYPES)[number];
+
+/** GET /api/v1/screenshots/{screenshot_id}. Metadata only; the API never returns image bytes. */
+export type ScreenshotInfo = {
+  /** SHA-256 of the image, 64 lowercase hex characters. */
+  screenshot_id: string;
+  media_type: ScreenshotMediaType;
+  width: number;
+  height: number;
+  size_bytes: number;
+};
+
+/** POST /api/v1/screenshots: 201 when stored, 200 when an identical image was already stored. */
+export type ScreenshotUpload = ScreenshotInfo & {
+  created: boolean;
+};
+
+/* ------------------------------------------------------------------------- */
+/* Screenshot extraction (vision candidates, never confirmed)                 */
+/* ------------------------------------------------------------------------- */
+
+export type ExtractionStatus = "chart_detected" | "not_chart" | "unreadable";
+export type ChartType = "candlestick" | "heikin_ashi" | "bar" | "line" | "area" | "other";
+export type VisionFieldName =
+  | "symbol"
+  | "exchange"
+  | "market_type"
+  | "timeframe"
+  | "chart_title"
+  | "chart_type"
+  | "indicators";
+
+/** A value read off the image as displayed. A null value always has confidence 0. */
+export type TextCandidate = { value: string | null; confidence: number };
+export type SymbolCandidate = {
+  /** As shown, e.g. "BINANCE:BTCUSDT". */
+  displayed: string | null;
+  /** The provider's BASE/QUOTE reading, e.g. "BTC/USDT". */
+  normalized: string | null;
+  confidence: number;
+};
+export type ChartTypeCandidate = { value: ChartType | null; confidence: number };
+
+export type VisionExtraction = {
+  status: ExtractionStatus;
+  symbol: SymbolCandidate;
+  exchange: TextCandidate;
+  market_type: TextCandidate;
+  timeframe: TextCandidate;
+  chart_title: TextCandidate;
+  chart_type: ChartTypeCandidate;
+  /** Names only, never values. */
+  indicators: { name: string; confidence: number }[];
+  uncertainties: string[];
+  unreadable_fields: VisionFieldName[];
+};
+
+/** Exchange-native candidate values derived deterministically from the extraction. */
+export type MarketCandidate = {
+  exchange: string | null;
+  market_type: MarketType | null;
+  symbol: string | null;
+  base: string | null;
+  quote: string | null;
+  interval: string | null;
+  confidence: Record<string, number>;
+  issues: string[];
+  is_complete: boolean;
+  /** Always false: the user must confirm before a job is submitted. */
+  confirmed: false;
+};
+
+export type ConfirmationContract = {
+  required: true;
+  submit_to: string;
+  fields: string[];
+  note: string;
+};
+
+/** POST /api/v1/screenshots/{screenshot_id}/extraction, 200. */
+export type ScreenshotExtraction = {
+  screenshot_id: string;
+  extraction_schema_version: number;
+  extraction: VisionExtraction;
+  candidate: MarketCandidate;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  extracted_at: string;
+  cached: boolean;
+  stored: boolean;
+  requires_confirmation: true;
+  confirmation: ConfirmationContract;
+};
+
+/** `details` entry of an extraction failure: the user enters the market by hand. */
+export const MANUAL_FALLBACK = "manual_entry";
+
+/* ------------------------------------------------------------------------- */
+/* AI interpretation (on request; model output, never facts)                  */
+/* ------------------------------------------------------------------------- */
+
+export const INTERPRETATION_CONFIDENCES = ["low", "medium", "high"] as const;
+/** The model's own rating of an interpretation; not a statistical confidence. */
+export type InterpretationConfidence = (typeof INTERPRETATION_CONFIDENCES)[number];
+
+export type InterpretationItem = {
+  statement: string;
+  /** Fact ids ("F1", …) of the analysed job's evidence pack. */
+  supporting_fact_ids: string[];
+  confidence: InterpretationConfidence;
+};
+
+/** A conditional view: never a prediction stated as fact. */
+export type InterpretationScenario = {
+  condition: string;
+  implication: string;
+  invalidation: string;
+  supporting_fact_ids: string[];
+};
+
+/** POST /api/v1/analysis-jobs/{job_id}/interpretation, 200. */
+export type JobInterpretation = {
+  job_id: string;
+  market: {
+    exchange: string;
+    market_type: string;
+    symbol: string;
+    interval: string;
+    /** Open time of the last analysed candle. */
+    as_of: string;
+    candle_count: number;
+  };
+  /** The job's stored facts, echoed back; the report shows them from the job result. */
+  evidence: {
+    source: "analysis_job_result";
+    facts: Fact[];
+    known_gaps: string[];
+    parameters: Record<string, number>;
+  };
+  /** Model output that passed the server's schema and grounding checks. */
+  interpretation: {
+    source: "language_model";
+    summary: string;
+    interpretations: InterpretationItem[];
+    scenarios: InterpretationScenario[];
+  };
+  /** From the model. */
+  uncertainties: string[];
+  /** From the model. */
+  missing_evidence: string[];
+  metadata: {
+    provider: string;
+    model: string;
+    prompt_version: string;
+    schema_sha256: string;
+    evidence_sha256: string;
+    response_version: 1;
+    generated_at: string;
+    /** Served from the server's cache: no new model request was made. */
+    cached: boolean;
+  };
+};
+
+/* ------------------------------------------------------------------------- */
+/* Errors                                                                     */
+/* ------------------------------------------------------------------------- */
+
+/** Body of every error response under /api/ (backend/api/errors.py). */
+export type ApiErrorBody = {
+  code: string;
+  message: string;
+  request_id: string;
+  details: Record<string, unknown>[] | null;
+};
+
+export type ApiErrorEnvelope = { error: ApiErrorBody };
+
+/* ------------------------------------------------------------------------- */
+/* Workflow runs (website endpoints; the robot endpoints are never proxied)   */
+/* ------------------------------------------------------------------------- */
+
+export const WORKFLOW_RUN_STATUSES = [
+  "PENDING",
+  "CLAIMED",
+  "EXTRACTING",
+  "AWAITING_CONFIRMATION",
+  "CONFIRMED",
+  "ANALYSIS_SUBMITTED",
+  "ANALYSIS_RUNNING",
+  "COLLECTING_INTELLIGENCE",
+  "INTERPRETING",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED",
+] as const;
+export type WorkflowRunStatus = (typeof WORKFLOW_RUN_STATUSES)[number];
+
+/** The unconfirmed candidate the robot forwarded from the extraction endpoint. */
+export type WorkflowExtractionCandidate = {
+  exchange: string | null;
+  market_type: MarketType | null;
+  symbol: string | null;
+  base: string | null;
+  quote: string | null;
+  interval: string | null;
+  confidence: Partial<Record<"symbol" | "exchange" | "market_type" | "timeframe", number>>;
+  issues: string[];
+  is_complete?: boolean | null;
+  confirmed?: false;
+};
+
+export type WorkflowExtraction = {
+  /** FAILED: vision gave no candidate; the market is entered by hand. */
+  status: "SUCCEEDED" | "FAILED";
+  candidate: WorkflowExtractionCandidate | null;
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  failure_code: string | null;
+  submitted_at: string;
+};
+
+/** Body of POST /api/v1/workflow-runs/{run_id}/confirm. No until/include_open: latest closed candles only. */
+export type WorkflowConfirmRequest = {
+  exchange: Exchange;
+  market_type: MarketType;
+  symbol: string;
+  interval: Interval;
+  lookback: number;
+};
+
+export type WorkflowConfirmedMetadata = WorkflowConfirmRequest & { confirmed_at: string };
+
+export type WorkflowRun = {
+  record_version: number;
+  run_id: string;
+  revision: number;
+  status: WorkflowRunStatus;
+  created_at: string;
+  updated_at: string;
+  screenshot_id: string;
+  robot_id: string | null;
+  claimed: boolean;
+  extraction_status: "PENDING" | "SUCCEEDED" | "FAILED";
+  extraction: WorkflowExtraction | null;
+  confirmation_status: "PENDING" | "CONFIRMED";
+  confirmed_metadata: WorkflowConfirmedMetadata | null;
+  analysis_job_id: string | null;
+  analysis_status: "NOT_SUBMITTED" | JobStatus;
+  report_status: "NOT_AVAILABLE" | "AVAILABLE";
+  error_code: string | null;
+  error_message: string | null;
+  stage_timestamps: Partial<Record<WorkflowRunStatus, string>>;
+};
+
+/** GET /api/v1/workflow-runs item: metadata only (no claim token or hash, extraction, report). */
+export type WorkflowRunSummary = Pick<
+  WorkflowRun,
+  | "run_id"
+  | "created_at"
+  | "updated_at"
+  | "status"
+  | "confirmed_metadata"
+  | "robot_id"
+  | "analysis_job_id"
+  | "analysis_status"
+  | "report_status"
+  | "error_code"
+  | "stage_timestamps"
+>;
+
+export type WorkflowRunList = {
+  runs: WorkflowRunSummary[];
+  /** Readable runs in the backend's run store. */
+  total: number;
+  /** Unreadable records the backend left out. */
+  skipped: number;
+  limit: number;
+};
+
+export type IntelligenceSectionStatus = "available" | "partial" | "unavailable" | "failed";
+
+export type IntelSource = {
+  id: string;
+  title: string;
+  url: string | null;
+  publisher: string | null;
+  published_at: string | null;
+  retrieved_at: string;
+};
+
+export type IntelFact = {
+  id: string;
+  statement: string;
+  source_ids: string[];
+  observed_at: string | null;
+  values: Record<string, number>;
+};
+
+export type IntelligenceSection = {
+  status: IntelligenceSectionStatus;
+  /** False: no source was asked at all in this run. */
+  queried: boolean;
+  facts: IntelFact[];
+  sources: IntelSource[];
+  limitations: string[];
+  collected_at: string | null;
+};
+
+export type AiInterpretationSection = {
+  status: "available" | "unavailable" | "failed";
+  queried: boolean;
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  /**
+   * A JobInterpretation (robot-posted, checkInterpretation) or a StoredMultiInterpretation
+   * (backend, checkMultiInterpretation) for this run's job; check before use.
+   */
+  interpretation: unknown;
+  limitations: string[];
+  generated_at: string | null;
+};
+
+/* Multi-source interpretation stored by a workflow run (Phase 2C, backend/ai/schema_multi.py). */
+export type MultiAvailability = "available" | "partial" | "unavailable";
+export type MultiConfidence = "low" | "medium" | "high";
+
+export type SourceAssessment = {
+  availability: MultiAvailability;
+  summary: string;
+  supporting_fact_ids: string[];
+};
+
+export type SynthesisItem = { statement: string; supporting_fact_ids: string[]; confidence: MultiConfidence };
+
+export type ConditionalScenario = {
+  condition: string;
+  implication: string;
+  invalidation: string;
+  supporting_fact_ids: string[];
+};
+
+export type MultiSourceInterpretation = {
+  technical_assessment: SourceAssessment;
+  project_assessment: SourceAssessment;
+  social_assessment: SourceAssessment;
+  news_assessment: SourceAssessment;
+  geopolitical_macro_assessment: SourceAssessment;
+  cross_source_synthesis: SynthesisItem[];
+  bullish_scenario: ConditionalScenario | null;
+  bearish_scenario: ConditionalScenario | null;
+  neutral_scenario: ConditionalScenario | null;
+  invalidation_conditions: string[];
+  confidence: MultiConfidence;
+  confidence_basis: string;
+  uncertainties: string[];
+};
+
+/** `ai_interpretation.interpretation` of a run whose backend interpreted it. */
+export type StoredMultiInterpretation = {
+  interpretation_schema: "multi_source_v1";
+  analysis_job_id: string;
+  interpretation: MultiSourceInterpretation;
+  evidence_references: string[];
+  data_availability_summary: {
+    sections: Record<string, { status: string; has_data?: boolean; cached?: boolean; facts_used: number; facts_omitted?: number; label?: string }>;
+    gaps: string[];
+    max_confidence_allowed: MultiConfidence;
+  };
+  provenance: { provider: string; model: string; prompt_version: string; evidence_sha256: string; schema_sha256: string };
+  generated_at: string;
+};
+
+export const INTELLIGENCE_SECTIONS = [
+  "project_intelligence",
+  "x_intelligence",
+  "news_intelligence",
+  "geopolitical_intelligence",
+] as const;
+export type IntelligenceSectionName = (typeof INTELLIGENCE_SECTIONS)[number];
+
+export type UnifiedReport = {
+  report_schema_version: 1;
+  run_id: string;
+  generated_at: string;
+  screenshot_id: string;
+  market: WorkflowConfirmedMetadata;
+  technical_analysis: {
+    status: "available";
+    source: "analysis_job_result";
+    analysis_job_id: string;
+    completed_at: string;
+    /** Exactly the stored job result (same shape as GET …/analysis-jobs/{id}/result). */
+    result: AnalysisResult;
+  };
+  ai_interpretation: AiInterpretationSection;
+  evidence: {
+    technical_facts: Fact[];
+    technical_known_gaps: string[];
+    intelligence_facts: { section: string; fact: IntelFact }[];
+  };
+  sources: { section: string; source: IntelSource }[];
+  data_availability: Record<string, string>;
+  /**
+   * What the uploaded chart showed, from the run's stored vision read-out: the label as read
+   * (e.g. "KuCoin") and the supported exchange it maps to (null: not supported). Absent in
+   * reports written before it existed, and when unknown.
+   */
+  screenshot_exchange?: { label: string; normalized: string | null };
+} & Record<IntelligenceSectionName, IntelligenceSection>;

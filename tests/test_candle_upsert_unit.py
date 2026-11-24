@@ -21,7 +21,7 @@ T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 def row(minute, close="105", closed=True, **kw):
     t = T0 + timedelta(minutes=minute)
-    base = dict(exchange="BINANCE", market_type="SPOT", symbol="TESTUSDT", interval="1m",
+    base = dict(exchange_market_id=1, interval="1m",
                 open_time=t, close_time=t + timedelta(seconds=59), open=Decimal("100"),
                 high=Decimal("110"), low=Decimal("95"), close=Decimal(close),
                 base_volume=Decimal("1"), quote_volume=Decimal("100"), trade_count=1,
@@ -38,7 +38,7 @@ class FakeSession:
 
     def execute(self, statement):
         self.statements.append(statement)
-        rows = len(statement.compile(dialect=postgresql.dialect()).params) // 14
+        rows = len(statement.compile(dialect=postgresql.dialect()).params) // 12
         return type("R", (), {"rowcount": self.rowcount_per_call or rows})()
 
     def commit(self):
@@ -57,7 +57,7 @@ def test_dedupe_later_wins_closed_beats_open():
 
 
 def test_dedupe_keeps_distinct_identities():
-    rows = dedupe_candle_rows([row(0), row(0, exchange="BYBIT"), row(0, market_type="PERP_LINEAR")])
+    rows = dedupe_candle_rows([row(0), row(0, exchange_market_id=2), row(0, interval="5m")])
     assert len(rows) == 3
 
 
@@ -104,7 +104,7 @@ def test_failure_propagates_to_caller_without_rollback():
 def test_statement_guards_closed_candles_and_skips_noops():
     sql = str(build_upsert_statement([row(0)]).compile(dialect=postgresql.dialect()))
     normalized = " ".join(sql.split())
-    assert "ON CONFLICT ON CONSTRAINT uq_market_candle_identity DO UPDATE" in normalized
+    assert "ON CONFLICT ON CONSTRAINT uq_market_candles_identity DO UPDATE" in normalized
     where = normalized.split(" WHERE ", 1)[1]
     assert "NOT (market_candles.is_closed IS true AND excluded.is_closed IS false)" in where
     assert "IS DISTINCT FROM" in where

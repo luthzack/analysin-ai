@@ -25,6 +25,11 @@ if _test_url:
 else:
     os.environ["DATABASE_URL"] = UNREACHABLE_DATABASE_URL
 
+# Market-data refresh (TD-60) makes exchange requests from the worker. It stays off
+# for the whole test session whatever .env says; tests that need a refresher build
+# one explicitly over simulated exchanges (never the network).
+os.environ["WORKER_REFRESH_MARKET_DATA"] = "false"
+
 # Backend imports must come after DATABASE_URL has been redirected.
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402

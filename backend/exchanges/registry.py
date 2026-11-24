@@ -34,6 +34,16 @@ _FACTORIES: dict[str, Callable[[Settings], ExchangeAdapter]] = {
 }
 
 
+# The settings each factory reads: the base URL of every HTTP client it creates
+# (the Binance adapter always creates its futures client, also for SPOT use), so
+# callers can validate them before any adapter exists (backend/jobs/refresh.py).
+ADAPTER_URL_SETTINGS: dict[str, tuple[str, ...]] = {
+    "BINANCE": ("BINANCE_BASE_URL", "BINANCE_FUTURES_URL"),
+    "BYBIT": ("BYBIT_BASE_URL",),
+    "OKX": ("OKX_BASE_URL",),
+}
+
+
 _INTERVALS: dict[str, frozenset[str]] = {
     "BINANCE": binance.SUPPORTED_INTERVALS,
     "BYBIT": bybit.SUPPORTED_INTERVALS,

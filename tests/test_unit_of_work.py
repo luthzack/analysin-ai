@@ -44,7 +44,7 @@ class RecordingSession:
 
 def _candle_row():
     t = datetime(2026, 1, 1, tzinfo=UTC)
-    return dict(exchange="BINANCE", market_type="SPOT", symbol="X", interval="1m", open_time=t,
+    return dict(exchange_market_id=1, interval="1m", open_time=t,
                 close_time=t + timedelta(seconds=59), open=Decimal(1), high=Decimal(1),
                 low=Decimal(1), close=Decimal(1), base_volume=Decimal(0),
                 quote_volume=Decimal(0), trade_count=0, is_closed=True)

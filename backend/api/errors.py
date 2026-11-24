@@ -31,9 +31,12 @@ from backend.core.errors import (
     AuthenticationError,
     ConflictError,
     ExternalServiceError,
+    ForbiddenError,
     NotFoundError,
+    PayloadTooLargeError,
     RateLimitedError,
     ServiceNotConfiguredError,
+    UnsupportedMediaTypeError,
     ValidationError,
 )
 from fastapi import FastAPI, Request
@@ -47,7 +50,8 @@ API_PREFIX = "/api/"
 
 _STATUS_CODES = {
     400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
-    405: "method_not_allowed", 409: "conflict", 422: "invalid_request",
+    405: "method_not_allowed", 409: "conflict", 413: "payload_too_large",
+    415: "unsupported_media_type", 422: "invalid_request",
     429: "rate_limited", 500: "internal_error", 503: "service_unavailable",
 }
 
@@ -90,8 +94,14 @@ def _map_domain_error(exc: AnalysinError) -> tuple[int, str, str, dict[str, str]
         return 404, exc.code, str(exc), None
     if isinstance(exc, ConflictError):
         return 409, exc.code, str(exc), None
+    if isinstance(exc, PayloadTooLargeError):
+        return 413, exc.code, str(exc), None
+    if isinstance(exc, UnsupportedMediaTypeError):
+        return 415, exc.code, str(exc), None
     if isinstance(exc, AuthenticationError):
         return 401, exc.code, str(exc), {"WWW-Authenticate": "Bearer"}
+    if isinstance(exc, ForbiddenError):
+        return 403, exc.code, str(exc), None
     if isinstance(exc, ServiceNotConfiguredError):
         return 503, exc.code, str(exc), None
     if isinstance(exc, RateLimitedError):

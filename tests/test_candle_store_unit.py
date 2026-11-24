@@ -211,7 +211,7 @@ def test_session_in_use_is_refused_untouched(state, monkeypatch):
         raise AssertionError("SQL was issued for a refused session")
 
     for name in ("upsert_candles", "get_latest_open_time", "get_open_times_between",
-                 "get_recent_candle_rows"):
+                 "get_recent_candle_rows", "ensure_exchange_market_id"):
         monkeypatch.setattr(candle_store_module, name, must_not_run)
     store_calls = (lambda s: s.upsert(MARKET, "1h", [candle()]),
                    lambda s: s.latest_open_time(MARKET, "1h"),
@@ -228,16 +228,43 @@ def test_session_in_use_is_refused_untouched(state, monkeypatch):
 
 
 def test_fresh_session_is_committed_then_closed(monkeypatch):
-    monkeypatch.setattr(candle_store_module, "upsert_candles", lambda session, rows: len(rows))
+    resolved = []
+    monkeypatch.setattr(candle_store_module, "ensure_exchange_market_id",
+                        lambda session, **key: resolved.append(key) or 7)
+    written = []
+    monkeypatch.setattr(candle_store_module, "upsert_candles",
+                        lambda session, rows: written.extend(rows) or len(rows))
     session = FakeSession()
     assert PostgresCandleStore(lambda: session).upsert(MARKET, "1h", [candle()]) == 1
     assert session.calls == ["commit", "close"]
+    # MarketRef -> exchange_markets identity, resolved inside the store's own session.
+    assert resolved == [{"exchange": "BYBIT", "market_type": "SPOT", "native_symbol": "BTCUSDT"}]
+    assert [(r["exchange_market_id"], r["interval"]) for r in written] == [(7, "1h")]
+
+
+def test_empty_upsert_resolves_no_market_and_opens_no_session(monkeypatch):
+    def must_not_run(*_a, **_k):
+        raise AssertionError("market resolved for an empty batch")
+
+    monkeypatch.setattr(candle_store_module, "ensure_exchange_market_id", must_not_run)
+    assert PostgresCandleStore(no_io).upsert(MARKET, "1h", []) == 0
+
+
+def test_invalid_batch_resolves_no_market(monkeypatch):
+    def must_not_run(*_a, **_k):
+        raise AssertionError("market resolved before validation")
+
+    monkeypatch.setattr(candle_store_module, "ensure_exchange_market_id", must_not_run)
+    with pytest.raises(ValidationError):
+        PostgresCandleStore(no_io).upsert(MARKET, "1h", [candle(), candle(low=Decimal("0"))])
 
 
 def test_failure_in_fresh_session_rolls_back_then_closes(monkeypatch):
     def boom(session, rows):
         raise ConnectionError("db down")
 
+    monkeypatch.setattr(candle_store_module, "ensure_exchange_market_id",
+                        lambda session, **key: 7)
     monkeypatch.setattr(candle_store_module, "upsert_candles", boom)
     session = FakeSession()
     with pytest.raises(ConnectionError):
@@ -252,9 +279,9 @@ def test_candle_row_round_trip_and_utc_normalisation():
     c = candle(trade_count=7)
     local = replace(c, open_time=c.open_time.astimezone(bangkok),
                     close_time=c.close_time.astimezone(bangkok))
-    row = candle_to_row({"exchange": "BYBIT", "market_type": "SPOT", "symbol": "BTCUSDT",
-                         "interval": "1h"}, local)
+    row = candle_to_row(7, "1h", local)
     assert set(row) == set(REQUIRED_COLUMNS)
+    assert (row["exchange_market_id"], row["interval"]) == (7, "1h")
     assert row["open_time"].utcoffset() == timedelta(0) and row["open_time"] == c.open_time
     assert isinstance(row["open"], Decimal) and row["trade_count"] == 7
     assert row_to_candle(row) == c

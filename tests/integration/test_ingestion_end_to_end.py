@@ -33,6 +33,7 @@ from _exchange_simulators import (
 )
 from backend.core.errors import ExternalServiceError, RateLimitedError
 from backend.database.candle_store import PostgresCandleReader, PostgresCandleStore
+from backend.database.models.exchange_market import ExchangeMarket
 from backend.database.models.market_candle import MarketCandle
 from backend.exchanges.base import ExchangeAdapter, MarketType
 from backend.exchanges.binance import BinanceAdapter
@@ -116,9 +117,10 @@ def stored_hours(store, case) -> list[int]:
 def row_count(db_session, case) -> int:
     """Rows physically present for this identity (duplicates would show up here)."""
     m = case.market
-    return db_session.scalar(select(func.count()).select_from(MarketCandle).where(
-        MarketCandle.exchange == m.exchange, MarketCandle.market_type == m.market_type.value,
-        MarketCandle.symbol == m.native_symbol, MarketCandle.interval == INTERVAL))
+    return db_session.scalar(select(func.count()).select_from(MarketCandle).join(
+        ExchangeMarket, ExchangeMarket.id == MarketCandle.exchange_market_id).where(
+        ExchangeMarket.exchange == m.exchange, ExchangeMarket.market_type == m.market_type.value,
+        ExchangeMarket.native_symbol == m.native_symbol, MarketCandle.interval == INTERVAL))
 
 
 def expected(case, market: SimulatedMarket, hour: int) -> Candle:

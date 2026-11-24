@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from backend.database.models.analysis import Analysis
+from backend.database.models.exchange_market import ExchangeMarket
 from backend.database.models.job import JOB_CHECKS, Job
 from backend.database.repositories.asset_repository import create_asset
 
@@ -128,8 +129,11 @@ def test_column_types_nullability_and_defaults(db_session):
 @pytest.fixture
 def analysis_id(db_session):
     asset = create_asset(db_session, symbol="BTC", name="Bitcoin", coingecko_id="bitcoin-t34")
-    analysis = Analysis(asset_id=asset.id, exchange="BINANCE", market_type="SPOT",
-                        symbol="BTCUSDT", timeframe="1h")
+    market = ExchangeMarket(exchange="BINANCE", market_type="SPOT", native_symbol="BTCUSDT",
+                            base_asset_id=asset.id)
+    db_session.add(market)
+    db_session.flush()
+    analysis = Analysis(asset_id=asset.id, exchange_market_id=market.id, interval="1h")
     db_session.add(analysis)
     db_session.flush()
     return analysis.id

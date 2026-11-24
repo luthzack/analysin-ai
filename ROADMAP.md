@@ -33,7 +33,7 @@ P7 Analysis engine ──► P8 AI interpretation ──────────
   - CHECK constraints and FK indexes for candles and analyses
 - **Acceptance criteria:** upgrade → downgrade → upgrade on the test DB; no model/migration drift; constraints and the composite FK reject invalid rows; `pg_dump` taken before the dev apply (MA-05).
 - **Dependencies:** Phases 1–2 (MA-04 decided 2026-11-15).
-- **Status:** PARTIAL. Job queue schema (T3.4, revision `b39a531d0efa`) done and verified on `analysin_test`; `exchange_markets`, re-keying and analysis linking (T3.1–T3.3), round-trip verification (T3.5) and the dev apply (T3.6, MA-05) not started.
+- **Status:** DONE on `analysin_test` except the dev apply (T3.6, MA-05). Job queue schema (T3.4, revision `b39a531d0efa`); `exchange_markets`, re-keyed candles and analyses (T3.1–T3.3, revision `7c3e5a9d2b41`, TD-62); round trips with data (T3.5). Asset mapping remains T4.6.
 
 ## Phase 4 — Exchange integration
 - **Objectives:** Modular adapters; Binance first, Bybit/OKX addable without touching core ingestion.

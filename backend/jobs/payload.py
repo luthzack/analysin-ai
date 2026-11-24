@@ -9,6 +9,19 @@ equal payloads, which is what idempotent replays compare.
 Format validation of a symbol does not prove that the market exists: there is
 no instrument catalogue yet (ExchangeMarket, T3.1), so an unknown but
 well-formed symbol is accepted here and fails later when the job runs.
+
+Payload schema versions (T-SS2):
+
+- 1: the market parameters only. Every request without a screenshot still
+  produces exactly this payload, so stored v1 jobs and their idempotent
+  replays are unchanged.
+- 2: the v1 fields plus `screenshot_id` (64 lowercase hex characters, the
+  SHA-256 id from POST /api/v1/screenshots). Used only when a screenshot is
+  attached. The screenshot is a reference, not a market parameter: it never
+  reaches the analysis.
+
+A v1 payload containing `screenshot_id`, or a v2 payload without one, is not
+canonical and is rejected.
 """
 
 import re
@@ -30,9 +43,12 @@ from pydantic import (
 from backend.core.errors import ValidationError
 from backend.exchanges.registry import supported_intervals
 from backend.market.intervals import INTERVALS
+from backend.screenshots.storage import is_valid_screenshot_id
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 1  # market parameters only (no screenshot)
+SCHEMA_VERSION_WITH_SCREENSHOT = 2  # v1 + screenshot_id (T-SS2)
+SCHEMA_VERSIONS = (SCHEMA_VERSION, SCHEMA_VERSION_WITH_SCREENSHOT)
 JOB_TYPE = "MARKET_ANALYSIS"
 
 Exchange = Literal["BINANCE", "BYBIT", "OKX"]
@@ -95,6 +111,15 @@ class AnalysisJobRequest(BaseModel):
     lookback: StrictInt = Field(DEFAULT_LOOKBACK, ge=MIN_LOOKBACK, le=MAX_LOOKBACK)
     until: datetime | None = None
     include_open: StrictBool = False
+    # Reference to an uploaded chart screenshot (T-SS2). Not an analysis parameter.
+    screenshot_id: StrictStr | None = None
+
+    @field_validator("screenshot_id")
+    @classmethod
+    def _screenshot_id_format(cls, value: str | None) -> str | None:
+        if value is not None and not is_valid_screenshot_id(value):
+            raise ValueError("screenshot_id must be 64 lowercase hexadecimal characters")
+        return value
 
     @field_validator("until", mode="before")
     @classmethod
@@ -146,8 +171,11 @@ class AnalysisJobRequest(BaseModel):
 
 
 def canonical_payload(request: AnalysisJobRequest) -> dict[str, Any]:
-    """The exact object stored in jobs.payload (key order is irrelevant to JSONB)."""
-    return {
+    """The exact object stored in jobs.payload (key order is irrelevant to JSONB).
+
+    Schema 1 without a screenshot (unchanged from T6.1), schema 2 with one.
+    """
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "exchange": request.exchange,
         "market_type": request.market_type,
@@ -158,12 +186,17 @@ def canonical_payload(request: AnalysisJobRequest) -> dict[str, Any]:
                   else request.until.astimezone(UTC).strftime(_CANONICAL_UNTIL_FORMAT)),
         "include_open": request.include_open,
     }
+    if request.screenshot_id is not None:
+        payload["schema_version"] = SCHEMA_VERSION_WITH_SCREENSHOT
+        payload["screenshot_id"] = request.screenshot_id
+    return payload
 
 
 def request_from_payload(job_type: str, payload: Any) -> AnalysisJobRequest:
     """Re-validate a stored job (worker, T6.2): the inverse of canonical_payload().
 
-    The payload must be an object with `schema_version` 1 that passes the same
+    The payload must be an object with `schema_version` 1 (no `screenshot_id`)
+    or 2 (with a `screenshot_id`) that passes the same
     strict AnalysisJobRequest validation as the API and is exactly the canonical
     form of the resulting request (so nothing was stored in another shape). The
     stored payload is never modified. Raises InvalidStoredPayloadError.
@@ -173,9 +206,18 @@ def request_from_payload(job_type: str, payload: Any) -> AnalysisJobRequest:
     if not isinstance(payload, dict):
         raise InvalidStoredPayloadError("payload must be a JSON object")
     version = payload.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
+    if type(version) is not int or version not in SCHEMA_VERSIONS:
         raise InvalidStoredPayloadError(
-            f"unsupported payload schema_version {version!r} (expected {SCHEMA_VERSION})")
+            f"unsupported payload schema_version {version!r} "
+            f"(expected {SCHEMA_VERSION} or {SCHEMA_VERSION_WITH_SCREENSHOT})")
+    has_screenshot = "screenshot_id" in payload
+    if version == SCHEMA_VERSION and has_screenshot:
+        raise InvalidStoredPayloadError(
+            f"payload schema_version {SCHEMA_VERSION} must not contain screenshot_id")
+    if version == SCHEMA_VERSION_WITH_SCREENSHOT and (
+            not has_screenshot or payload["screenshot_id"] is None):
+        raise InvalidStoredPayloadError(
+            f"payload schema_version {SCHEMA_VERSION_WITH_SCREENSHOT} requires screenshot_id")
     fields = {name: value for name, value in payload.items() if name != "schema_version"}
     try:
         request = AnalysisJobRequest.model_validate(fields)

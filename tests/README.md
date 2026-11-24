@@ -126,10 +126,32 @@ keys, because recovery and claims take any matching job):
 Worker unit tests (`test_job_worker_unit.py`, `test_job_lease_worker_unit.py`) run the
 heartbeat on a real thread with a 5 ms interval, synchronised on events.
 
+## Market-data refresh tests (T6.6)
+
+The worker's market-data refresh (TD-60) never reaches the network in tests:
+`tests/conftest.py` sets `WORKER_REFRESH_MARKET_DATA=false` for the whole session (whatever
+`.env` says), and every test that refreshes builds its own `MarketDataRefresher` over the real
+adapters and HTTP client on `httpx.MockTransport` (the simulators in `_exchange_simulators.py` or
+scripted faults).
+
+- `test_market_data_refresh.py`, `test_worker_market_data_refresh_unit.py`: no database
+  (in-memory store, fake sessions and repository functions).
+- `test_market_data_refresh_hardening.py` (T6.7): rate-limit cooldown (an injected monotonic
+  clock; races synchronised on events, a request that must not be sent is waited for 0.3 s),
+  exchange URL validation, and partial ingestion failure through the worker path with the
+  analysis reading the in-memory store; no database.
+- `tests/integration/test_worker_market_data_refresh.py`: the job tests run inside the
+  rolled-back fixtures and refuse to run if committed due jobs exist; the concurrency test
+  commits candles of the reserved symbol `T66CONCURRENTUSDT` on its own NullPool engine
+  (`lock_timeout` 5 s), requires none to exist beforehand and deletes exactly those rows.
+
 ## Migration round trip (on demand)
 
-`tests/integration/test_migration_roundtrip.py` downgrades the newest migration on
-`analysin_test` and upgrades it again (real DDL). It is **deselected by default**
+`tests/integration/test_migration_roundtrip.py` downgrades migrations on
+`analysin_test` and upgrades them again (real DDL): the Phase 3 migration `7c3e5a9d2b41`
+with committed representative candles (data, ids and catalog compared in both directions;
+the upgrade's refusals of unmappable identities, CHECK violations and existing analyses
+exercised while downgraded), and the T3.4 job queue migration on empty tables. It is **deselected by default**
 (`pytest`, `pytest -m integration` and running the file without `-m` all skip it) and
 runs only when selected explicitly:
 
@@ -139,10 +161,13 @@ pytest -m migration_roundtrip
 
 It runs the migrations through `alembic.command` inside pytest, after the
 `DATABASE_URL` redirect, never through the Alembic CLI. Before any DDL it aborts
-unless the target is `analysin_test`, the revision is the current head, `jobs` is
-empty and no other session is busy or holds locks; close other connections to
+unless the target is `analysin_test`, the revision is the current head, `jobs`,
+`analyses`, `exchange_markets` and `market_candles` are empty and no other session is busy or
+holds locks; close other connections to
 `analysin_test` (pgAdmin, psql) first. It always attempts to upgrade back to head
-and raises explicitly if that recovery fails.
+and raises explicitly if that recovery fails. Its only writes are rows with the reserved
+symbol prefix `T35RT` in tables it proved empty, deleted at head with counts checked; after a
+failed recovery they are left in place (never deleted in an unknown schema).
 
 ## Legacy scripts
 

@@ -20,6 +20,13 @@ Timestamps (both from analyze_market / build_evidence_pack, unchanged here):
 - `evidence.as_of` = EvidencePack.as_of = the last analysed candle's
   `open_time` (one interval earlier).
 
+Result schema version 2 (T-SS2) is used only for a job with an attached
+screenshot: exactly the schema-1 object, with `result_schema_version: 2` and one
+extra key, `"screenshot": {"screenshot_id": "<64 hex>"}`, the reference from the
+job payload. It is kept apart from `snapshot`/`evidence` and says nothing about
+the chart's contents (no OCR/Vision yet). Jobs without a screenshot still get
+schema 1, unchanged.
+
 Every AnalysisReport field has an explicit decision (REPORT_FIELDS), and every
 field of Snapshot, EvidencePack and Fact is mapped explicitly; the unit tests
 compare these with the dataclass fields, so a new field cannot be dropped
@@ -37,6 +44,7 @@ Error messages never echo a rejected string, so they are always storable.
 
 import json
 import math
+import re
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
@@ -47,6 +55,7 @@ from backend.core.errors import AnalysinError
 from backend.services.market_analysis import AnalysisReport
 
 RESULT_SCHEMA_VERSION = 1
+RESULT_SCHEMA_VERSION_WITH_SCREENSHOT = 2  # schema 1 + "screenshot" (T-SS2)
 
 # Where schema 1 represents each AnalysisReport field (tests compare this with
 # dataclasses.fields(AnalysisReport); a new field needs an explicit decision).
@@ -162,6 +171,173 @@ def evidence_to_dict(evidence: EvidencePack) -> dict[str, Any]:
     return fields
 
 
+# ---------------------------------------------------------------------------
+# Reading stored evidence back (the inverse of evidence_to_dict)
+# ---------------------------------------------------------------------------
+
+EVIDENCE_KEYS = frozenset({"symbol", "exchange", "market_type", "interval", "as_of",
+                           "candle_count", "known_gaps", "parameters", "facts"})
+FACT_KEYS = frozenset({"id", "category", "statement", "source", "values"})
+# The categories backend.ai.evidence.build_evidence_pack emits. A new category
+# must be added here (and wherever it is read) before stored evidence may use it.
+FACT_CATEGORIES = frozenset({"price", "trend", "momentum", "volatility", "volume",
+                             "divergence", "pattern"})
+_SAFE_KEY = re.compile(r"[A-Za-z0-9_]{1,40}")
+
+
+class InvalidStoredEvidenceError(AnalysinError):
+    """Stored evidence is not exactly what evidence_to_dict produces.
+
+    Messages name the path and the problem only, never a stored string value.
+    """
+
+    code = "invalid_stored_evidence"
+
+
+def _bad(path: str, problem: str) -> InvalidStoredEvidenceError:
+    return InvalidStoredEvidenceError(f"{path}: {problem}")
+
+
+def _key_label(key: str) -> str:
+    return key if _SAFE_KEY.fullmatch(key) else "<key>"
+
+
+def _exact_keys(data: Any, expected: frozenset[str], path: str) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise _bad(path, f"expected an object, got {type(data).__name__}")
+    keys = set(data)
+    if missing := sorted(expected - keys):
+        raise _bad(path, f"missing key(s): {', '.join(missing)}")
+    if unknown := keys - expected:
+        labels = sorted(_key_label(k) if isinstance(k, str) else "<key>" for k in unknown)
+        raise _bad(path, f"unknown key(s): {', '.join(labels)}")
+    return data
+
+
+def _read_text(value: Any, path: str) -> str:
+    if not isinstance(value, str):
+        raise _bad(path, f"expected a string, got {type(value).__name__}")
+    if not value:
+        raise _bad(path, "must not be empty")
+    if "\x00" in value:
+        raise _bad(path, "contains a NUL character")
+    return value
+
+
+def _read_key(key: Any, path: str) -> str:
+    if not isinstance(key, str) or not key:
+        raise _bad(path, "keys must be non-empty strings")
+    if "\x00" in key:
+        raise _bad(path, "a key contains a NUL character")
+    return key
+
+
+def _read_number(value: Any, path: str) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _bad(path, f"expected a number, got {type(value).__name__}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise _bad(path, "must be a finite number")
+    return value
+
+
+def _read_utc(value: Any, path: str) -> datetime:
+    """A timestamp exactly as utc_z() writes it (aware, UTC, "Z")."""
+    if not isinstance(value, str):
+        raise _bad(path, f"expected a timestamp string, got {type(value).__name__}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise _bad(path, "is not an ISO 8601 timestamp") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise _bad(path, "timestamp must be timezone-aware")
+    if parsed.utcoffset().total_seconds() != 0:
+        raise _bad(path, "timestamp must be UTC")
+    if utc_z(parsed, path) != value:
+        raise _bad(path, "timestamp is not in the canonical form (YYYY-MM-DDTHH:MM:SS[.ffffff]Z)")
+    return parsed.astimezone(UTC)
+
+
+def _read_numbers(data: Any, path: str, *, as_float: bool) -> dict[str, int | float]:
+    if not isinstance(data, dict):
+        raise _bad(path, f"expected an object, got {type(data).__name__}")
+    numbers: dict[str, int | float] = {}
+    for key, value in data.items():
+        key = _read_key(key, path)
+        number = _read_number(value, f"{path}.{_key_label(key)}")
+        numbers[key] = float(number) if as_float else number
+    return numbers
+
+
+def fact_from_dict(data: Any, path: str) -> Fact:
+    fields = _exact_keys(data, FACT_KEYS, path)
+    category = _read_text(fields["category"], f"{path}.category")
+    if category not in FACT_CATEGORIES:
+        raise _bad(f"{path}.category", "is not a known fact category")
+    return Fact(
+        id=_read_text(fields["id"], f"{path}.id"),
+        category=category,
+        statement=_read_text(fields["statement"], f"{path}.statement"),
+        source=_read_text(fields["source"], f"{path}.source"),
+        # Fact.values are floats: build_evidence_pack stores float(v) for every value.
+        values=_read_numbers(fields["values"], f"{path}.values", as_float=True),
+    )
+
+
+def evidence_from_dict(data: Any, path: str = "evidence") -> EvidencePack:
+    """Rebuild an EvidencePack from stored `evidence` (the inverse of evidence_to_dict).
+
+    Strict: exactly the serialized keys (in any order), non-empty NUL-free strings,
+    finite non-boolean numbers, a canonical UTC timestamp, a non-empty fact list with
+    ids F1..Fn in order and known categories. `parameters` keep their stored number
+    type (ints in practice); fact values become floats. The result serializes back to
+    an equal object. Raises InvalidStoredEvidenceError; the input is never modified.
+    """
+    fields = _exact_keys(data, EVIDENCE_KEYS, path)
+    candle_count = fields["candle_count"]
+    if isinstance(candle_count, bool) or not isinstance(candle_count, int):
+        raise _bad(f"{path}.candle_count",
+                   f"expected an integer, got {type(candle_count).__name__}")
+    if candle_count < 1:
+        raise _bad(f"{path}.candle_count", "must be at least 1")
+
+    gaps = fields["known_gaps"]
+    if not isinstance(gaps, list):
+        raise _bad(f"{path}.known_gaps", f"expected a list, got {type(gaps).__name__}")
+    known_gaps = tuple(_read_text(gap, f"{path}.known_gaps[{i}]") for i, gap in enumerate(gaps))
+
+    raw_facts = fields["facts"]
+    if not isinstance(raw_facts, list):
+        raise _bad(f"{path}.facts", f"expected a list, got {type(raw_facts).__name__}")
+    if not raw_facts:
+        raise _bad(f"{path}.facts", "must not be empty")
+    facts = []
+    for index, raw in enumerate(raw_facts):
+        fact = fact_from_dict(raw, f"{path}.facts[{index}]")
+        if fact.id != f"F{index + 1}":
+            raise _bad(f"{path}.facts[{index}].id",
+                       f"expected F{index + 1} (ids are F1..Fn in order)")
+        facts.append(fact)
+
+    evidence = EvidencePack(
+        symbol=_read_text(fields["symbol"], f"{path}.symbol"),
+        exchange=_read_text(fields["exchange"], f"{path}.exchange"),
+        market_type=_read_text(fields["market_type"], f"{path}.market_type"),
+        interval=_read_text(fields["interval"], f"{path}.interval"),
+        as_of=_read_utc(fields["as_of"], f"{path}.as_of"),
+        candle_count=candle_count,
+        facts=tuple(facts),
+        known_gaps=known_gaps,
+        parameters=_read_numbers(fields["parameters"], f"{path}.parameters", as_float=False),
+    )
+    try:
+        canonical = evidence_to_dict(evidence)
+    except ResultSerializationError as exc:  # defensive: every field was checked above
+        raise _bad(path, f"cannot be serialized again ({exc})") from None
+    if canonical != data:
+        raise _bad(path, "does not serialize back to the stored object")
+    return evidence
+
+
 def _check_market_in_evidence(report: AnalysisReport) -> None:
     """`market` and `interval` are represented by the evidence pack (REPORT_FIELDS)."""
     market, evidence = report.market, report.evidence
@@ -172,8 +348,13 @@ def _check_market_in_evidence(report: AnalysisReport) -> None:
         raise _fail("evidence", "market/interval do not match the report")
 
 
-def report_to_result(report: AnalysisReport) -> dict[str, Any]:
-    """The `jobs.result` object for a successful analysis (schema version 1)."""
+def report_to_result(report: AnalysisReport, *,
+                     screenshot_id: str | None = None) -> dict[str, Any]:
+    """The `jobs.result` object for a successful analysis.
+
+    Schema version 1, or 2 with the `screenshot` reference when `screenshot_id`
+    is given (the job payload's, already validated by request_from_payload).
+    """
     if not isinstance(report, AnalysisReport):
         raise _fail("report", f"expected an AnalysisReport, got {type(report).__name__}")
     _check_market_in_evidence(report)
@@ -185,6 +366,11 @@ def report_to_result(report: AnalysisReport) -> dict[str, Any]:
         "evidence": evidence_to_dict(report.evidence),
         "warnings": _json(list(report.warnings), "warnings"),
     }
+    if screenshot_id is not None:
+        if not isinstance(screenshot_id, str):
+            raise _fail("screenshot", f"expected a string, got {type(screenshot_id).__name__}")
+        result["result_schema_version"] = RESULT_SCHEMA_VERSION_WITH_SCREENSHOT
+        result["screenshot"] = {"screenshot_id": _text(screenshot_id, "screenshot.screenshot_id")}
     try:  # final guarantee: strict JSON that PostgreSQL JSONB accepts, round-trip exact
         encoded = json.dumps(result, allow_nan=False)
     except (TypeError, ValueError) as exc:

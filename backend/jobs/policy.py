@@ -25,7 +25,12 @@ from enum import StrEnum
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.core.errors import AnalysinError, ExternalServiceError, RateLimitedError
+from backend.core.errors import (
+    AnalysinError,
+    ExchangeCooldownError,
+    ExternalServiceError,
+    RateLimitedError,
+)
 
 
 class JobStatus(StrEnum):
@@ -179,6 +184,8 @@ def classify(error: BaseException) -> FailureClass:
     """Error code, retryability and a storable message for one failed attempt (T6.5)."""
     if isinstance(error, LeaseExpiredError):
         return FailureClass("lease_expired", True, storable_message(f"LeaseExpiredError: {error}"))
+    if isinstance(error, ExchangeCooldownError):  # before RateLimitedError, its base class
+        return _cooldown(error)
     if isinstance(error, RateLimitedError):
         if error.status_code == 418:  # IP ban: never retried automatically
             return FailureClass("upstream_banned", False,
@@ -211,6 +218,27 @@ def classify(error: BaseException) -> FailureClass:
 
 # Domain error codes stored as-is; any other AnalysinError is "analysis_failed".
 _DOMAIN_CODES = frozenset({"invalid_payload", "result_serialization_error"})
+
+# The classifications a rate limit can have; an exchange cooldown keeps its own (TD-61).
+RATE_LIMIT_CODES = frozenset({"upstream_rate_limited", "upstream_retry_after_exceeded",
+                              "upstream_banned"})
+
+
+def _cooldown(error: ExchangeCooldownError) -> FailureClass:
+    """A refresh skipped by a cooldown fails like the rate limit that started it:
+    `upstream_rate_limited` is retried no earlier than the cooldown's end;
+    `upstream_retry_after_exceeded` and `upstream_banned` are not retried. Any
+    other or invalid value fails closed (not retried)."""
+    message = storable_message(f"{type(error).__name__}: {error}")
+    code = error.original_error_code
+    if code == "upstream_rate_limited":
+        delay = _retry_after(error)  # the remaining cooldown, validated like a Retry-After
+        if isinstance(delay, FailureClass):
+            return delay
+        return FailureClass(code, True, message, delay)
+    if code not in RATE_LIMIT_CODES:
+        code = "upstream_retry_after_exceeded"
+    return FailureClass(code, False, message)
 
 
 def is_retryable(error: BaseException) -> bool:

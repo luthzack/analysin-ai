@@ -72,11 +72,15 @@ def analyze_market(
     include_open: bool = False,
     now: Callable[[], datetime] = _utc_now,
     stale_after: timedelta | None = None,
+    extra_warnings: Sequence[str] = (),
 ) -> AnalysisReport:
     """Analyse the most recent `lookback` candles.
 
     Staleness is judged against `until` when given (historical analysis),
     otherwise against `now()`; `stale_after` overrides default_stale_after().
+    `extra_warnings` (caller-supplied, e.g. a failed market-data refresh, TD-60)
+    come first in `warnings`, followed by the analysis's own warnings, and are
+    passed to the evidence pack as known gaps like them.
     """
     delta = interval_delta(interval)
     if lookback < 2:
@@ -96,7 +100,7 @@ def analyze_market(
             f"{market.exchange} {market.native_symbol} {interval}"
         )
 
-    warnings: list[str] = []
+    warnings: list[str] = list(extra_warnings)
     gaps = find_gaps([c.open_time for c in candles], interval,
                      candles[0].open_time, candles[-1].open_time)
     if gaps:

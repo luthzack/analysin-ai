@@ -7,16 +7,22 @@ One job at a time:
    D2), then commit. Only after that commit succeeds is the job worked on; if the
    claim or its commit fails, nothing runs. No transaction is open while the job
    runs: from here on the lease (`status`, `locked_by`, `locked_at`) protects it.
-2. **Re-validate** the stored payload (`request_from_payload`).
-3. **Analyse** stored candles with `analyze_market` through a
-   `PostgresCandleReader` on the session factory (the reader opens its own
-   sessions). No exchange fetch, no ingestion, no LLM, no Analysis row.
+2. **Re-validate** the stored payload (`request_from_payload`; schema 1, or
+   schema 2 with a `screenshot_id`, T-SS2).
+3. **Refresh, then analyse.** Only when market-data refresh is enabled (see
+   "Market-data refresh" below; off by default) and the analysis is live
+   (`until` is None): refresh the market's candles from the exchange with the
+   existing ingestion code (`backend/jobs/refresh.py`). Then analyse the stored
+   candles with `analyze_market` through a `PostgresCandleReader` on the session
+   factory (the reader opens its own sessions). With refresh disabled, or for a
+   historical analysis, there is no exchange fetch and no ingestion. Never an
+   LLM call or an Analysis row.
 4. **Finalise** in a new transaction with a guarded UPDATE that matches only
    `status = 'RUNNING' AND locked_by = <this claim's token>`: SUCCEEDED with the
-   schema-1 result (clearing any earlier attempt's error), QUEUED for a retry
-   (`requeue_job`), or FAILED (`fail_job`). If the guard matches nothing the
-   lease was lost (the job was recovered and possibly claimed again): nothing
-   is overwritten.
+   result (schema 1; schema 2 with the payload's screenshot reference),
+   clearing any earlier attempt's error; QUEUED for a retry (`requeue_job`); or
+   FAILED (`fail_job`). If the guard matches nothing the lease was lost (the
+   job was recovered and possibly claimed again): nothing is overwritten.
 
 Failures (T6.5): every exception from steps 2-3 is classified by
 `policy.classify()` and decided by `policy.decide_failure()` against the
@@ -69,6 +75,32 @@ recovered and this worker processes nothing else. A maximum execution duration
 or progress-based liveness must be designed before UiPath integration or
 deployment.
 
+Market-data refresh (T6.6, TD-60). Setting `WORKER_REFRESH_MARKET_DATA`
+(environment variable or `.env`; default `false`, so the worker makes no
+exchange request). Enable it for the worker process only, e.g.
+`WORKER_REFRESH_MARKET_DATA=true python -m backend.jobs.worker`. With it, a live
+job first runs `backfill` over the `lookback + 1` candles it will read (only the
+missing ranges plus the latest stored candle are fetched; the latest is
+re-fetched so a candle stored while open is closed), inside the attempt, so the
+heartbeat keeps renewing the lease. Exchange hosts come from `BINANCE_BASE_URL`,
+`BINANCE_FUTURES_URL` (the Binance adapter always creates that client),
+`BYBIT_BASE_URL` and `OKX_BASE_URL`, each checked at startup to be
+`http(s)://host[:port][/path]` without whitespace, credentials, query or fragment
+and with a valid host and port (T6.7; otherwise the worker does not start, exit
+status 2); reachability is never checked in advance. A 429 or 418 pauses all
+requests to that exchange for its Retry-After (capped at 6 h; 60 s / 1 h without
+a usable one) across jobs, in this process only (lost on restart, not shared
+between workers): meanwhile refreshes are skipped at once, never slept on, and
+fall back with a warning (T6.7, TD-61). An upstream availability failure (`upstream_unavailable`,
+`upstream_rate_limited`, `upstream_retry_after_exceeded`, `upstream_banned`)
+falls back to the stored candles: the job succeeds with a warning naming the
+exchange and the error code, and the stale-data warning still applies. If the
+stored candles cannot be analysed (e.g. none are closed), that upstream error is
+raised instead and handled by the table above (retried or FAILED). Every other
+refresh error (e.g. `upstream_rejected` 4xx, an unsupported market, malformed
+exchange data, database errors) is not a fallback and is handled by the table
+above, as if the analysis had raised it.
+
 Shutdown: the first SIGINT/SIGTERM lets the current job (or recovery batch)
 finish and starts nothing new. A second one raises KeyboardInterrupt in the
 main thread: the heartbeat is stopped, nothing is written, an open
@@ -84,11 +116,13 @@ its migrations are applied (MA-05). Exit status:
   database error, the outcome write failed (DATABASE_ERROR, job left RUNNING),
   or a stop signal arrived before the first claim (e.g. during startup
   recovery);
-- 2: invalid arguments;
+- 2: invalid arguments, or market-data refresh enabled with an unusable exchange
+  URL (nothing started);
 - 130: forced stop (second signal), in either mode.
 """
 
 import argparse
+import functools
 import logging
 import os
 import random
@@ -107,7 +141,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from backend.core.errors import AnalysinError, ExternalServiceError
+from backend.core.config import Settings, get_settings
+from backend.core.errors import (
+    AnalysinError,
+    ExternalServiceError,
+    ServiceNotConfiguredError,
+    ValidationError,
+)
+from backend.core.logging import quiet_request_url_logs
 from backend.database.candle_store import PostgresCandleReader
 from backend.database.repositories.job_repository import (
     claim_next_job,
@@ -131,6 +172,7 @@ from backend.jobs.policy import (
     RetryPolicy,
     decide_failure,
 )
+from backend.jobs.refresh import MarketDataRefresher, build_market_data_refresher
 from backend.jobs.result import ResultSerializationError, report_to_result
 from backend.services.market_analysis import analyze_market
 
@@ -149,6 +191,7 @@ HEARTBEAT_LOCK_TIMEOUT = timedelta(seconds=5)  # well below HEARTBEAT_INTERVAL
 RECOVERY_LOCK_TIMEOUT = timedelta(seconds=5)
 HEARTBEAT_JOIN_TIMEOUT = 15.0  # seconds to wait for an in-flight beat when stopping
 EXIT_OK, EXIT_ERROR, EXIT_FORCED = 0, 1, 130  # CLI exit statuses (2: usage error)
+EXIT_CONFIG = 2  # invalid configuration: nothing started (same status as a usage error)
 DEFAULT_RETRY_POLICY = RetryPolicy()  # J-6: 30 s base, x2 per retry, 30 min cap, +/-10%
 
 INVALID_PAYLOAD = InvalidStoredPayloadError.code  # "invalid_payload"
@@ -215,22 +258,43 @@ def claim(session_factory: SessionFactory, worker_id: str) -> ClaimedJob | None:
                           retry_count=job.retry_count, max_retries=job.max_retries)
 
 
-def _execute(job: ClaimedJob, session_factory: SessionFactory, analyze) -> dict[str, Any]:
+def _execute(job: ClaimedJob, session_factory: SessionFactory, analyze,
+             refresh: MarketDataRefresher | None = None) -> dict[str, Any]:
     """Run one claimed job and return its result object; every failure raises.
 
     The exception is classified by the caller (policy.classify); nothing here
     decides retryability or what is stored.
+
+    With `refresh` (T6.6, TD-60) a live analysis (`until` is None) first refreshes
+    its market's candles, and `analyze` is called with `extra_warnings`: empty
+    after a successful refresh, the fallback warning after an upstream
+    availability failure (the stored candles are analysed). If the analysis
+    then rejects the stored candles (a domain ValidationError, e.g. none are
+    closed), the original upstream error is raised instead, so the existing
+    retry policy applies and no result is produced from missing data.
+    Historical analyses (`until` set) never refresh: no data after `until` is
+    fetched, and the call is exactly as without `refresh`.
+
+    A schema-2 payload's `screenshot_id` (T-SS2) is not passed to `analyze` or
+    `refresh`; it is copied into the result (`report_to_result`). The image is
+    not read here.
     """
     request: AnalysisJobRequest = request_from_payload(job.job_type, job.payload)
-    report = analyze(
-        PostgresCandleReader(session_factory),
-        MarketRef(request.exchange, MarketType.SPOT, request.symbol),
-        request.interval,
-        lookback=request.lookback,
-        until=request.until,
-        include_open=request.include_open,
-    )
-    return report_to_result(report)
+    market = MarketRef(request.exchange, MarketType.SPOT, request.symbol)
+    options: dict[str, Any] = {"lookback": request.lookback, "until": request.until,
+                               "include_open": request.include_open}
+    fallback = None
+    if refresh is not None and request.until is None:
+        fallback = refresh(session_factory, market, request.interval, request.lookback)
+        options["extra_warnings"] = () if fallback is None else (fallback.warning,)
+    try:
+        report = analyze(PostgresCandleReader(session_factory), market, request.interval,
+                         **options)
+    except ValidationError as exc:
+        if fallback is None:
+            raise
+        raise fallback.error from exc
+    return report_to_result(report, screenshot_id=request.screenshot_id)
 
 
 def _finalise(session_factory: SessionFactory, write) -> bool:
@@ -362,13 +426,16 @@ def run_once(
     policy: RetryPolicy = DEFAULT_RETRY_POLICY,
     rng: Callable[[], float] = random.random,
     heartbeat_interval: timedelta = HEARTBEAT_INTERVAL,
+    refresh: MarketDataRefresher | None = None,
 ) -> RunResult:
     """Claim and process at most one job, renewing its lease while it runs.
 
     The heartbeat starts right after the claim commits and is stopped (and
     joined) before the outcome is written, also when the attempt is interrupted
     (KeyboardInterrupt: the job is left RUNNING for lease recovery, J-10). If
-    the heartbeat saw the lease lost, nothing is written (LEASE_LOST).
+    the heartbeat saw the lease lost, nothing is written (LEASE_LOST). The
+    optional market-data `refresh` (TD-60) runs inside the attempt, so the
+    lease is renewed while it fetches; None (the default) fetches nothing.
 
     Raises SQLAlchemyError only if the claim itself fails (nothing was worked on).
     """
@@ -381,7 +448,8 @@ def run_once(
     heartbeat = Heartbeat(session_factory, job.id, job.locked_by, interval=heartbeat_interval,
                           label=job.public_id).start()
     try:
-        outcome, error_code, delay, write = _attempt(job, session_factory, analyze, policy, rng)
+        outcome, error_code, delay, write = _attempt(job, session_factory, analyze, policy, rng,
+                                                     refresh)
     finally:
         heartbeat.stop()
     if heartbeat.lost.is_set():
@@ -391,10 +459,11 @@ def run_once(
     return _record(job, session_factory, outcome, error_code, delay, write)
 
 
-def _attempt(job: ClaimedJob, session_factory: SessionFactory, analyze, policy, rng):
+def _attempt(job: ClaimedJob, session_factory: SessionFactory, analyze, policy, rng,
+             refresh: MarketDataRefresher | None = None):
     """Run the attempt; (outcome, error_code, delay, guarded write) to record it."""
     try:
-        result = _execute(job, session_factory, analyze)
+        result = _execute(job, session_factory, analyze, refresh)
     except Exception as exc:  # KeyboardInterrupt/SystemExit propagate: job left RUNNING
         decision = decide_failure(exc, retry_count=job.retry_count,
                                   max_retries=job.max_retries, policy=policy, rng=rng)
@@ -529,7 +598,18 @@ def _positive_float(text: str) -> float:
     return value
 
 
-def main(argv: list[str] | None = None, *, session_factory: SessionFactory | None = None) -> int:
+def market_data_refresher(settings: Settings) -> MarketDataRefresher | None:
+    """The configured refresh (WORKER_REFRESH_MARKET_DATA), or None when disabled.
+
+    Raises ServiceNotConfiguredError if it is enabled with an unusable exchange URL.
+    """
+    if not settings.WORKER_REFRESH_MARKET_DATA:
+        return None
+    return build_market_data_refresher(settings)
+
+
+def main(argv: list[str] | None = None, *, session_factory: SessionFactory | None = None,
+         settings: Settings | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m backend.jobs.worker",
                                      description="Analysin AI PostgreSQL job worker.")
     parser.add_argument("--once", action="store_true",
@@ -538,17 +618,26 @@ def main(argv: list[str] | None = None, *, session_factory: SessionFactory | Non
                         help=f"seconds to wait when no job is due (default "
                              f"{DEFAULT_POLL_INTERVAL:g})")
     args = parser.parse_args(argv)
+    quiet_request_url_logs()  # httpx would log each exchange URL with its query at INFO
 
+    try:
+        refresh = market_data_refresher(settings if settings is not None else get_settings())
+    except ServiceNotConfiguredError as exc:
+        logger.error("worker not started: %s", exc)
+        return EXIT_CONFIG
     if session_factory is None:
         from backend.database.connection import get_sessionmaker
         session_factory = get_sessionmaker()
     worker_id = default_worker_id()
     stop = threading.Event()
     install_signal_handlers(stop)
-    logger.info("worker %s started", worker_id)
+    logger.info("worker %s started (market-data refresh %s)", worker_id,
+                "disabled" if refresh is None else "enabled")
+    # Without refresh, run_worker's default run_once is used, exactly as before.
+    extra = {} if refresh is None else {"run": functools.partial(run_once, refresh=refresh)}
     try:
         last = run_worker(session_factory, worker_id, stop=stop, once=args.once,
-                          poll_interval=args.poll_interval)
+                          poll_interval=args.poll_interval, **extra)
     except KeyboardInterrupt:  # second signal: forced stop (J-10)
         logger.warning("worker %s: forced stop; a job being processed is left RUNNING "
                        "for lease recovery", worker_id)

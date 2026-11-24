@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from backend.database.models.analysis import Analysis
 from backend.database.models.asset import Asset
+from backend.database.models.exchange_market import ExchangeMarket
 from backend.database.models.job import Job
 from backend.database.repositories.asset_repository import create_asset, get_asset_by_coingecko_id
 from backend.database.unit_of_work import transaction
@@ -14,9 +15,13 @@ from backend.database.unit_of_work import transaction
 pytestmark = pytest.mark.integration
 
 
-def _analysis(asset_id):
-    return Analysis(asset_id=asset_id, exchange="BINANCE", market_type="SPOT",
-                    symbol="ATOMUSDT", timeframe="1h")
+def _analysis(session, asset_id):
+    """An analysis of a market whose base asset is mapped to `asset_id` (composite FK)."""
+    market = ExchangeMarket(exchange="BINANCE", market_type="SPOT", native_symbol="ATOMUSDT",
+                            base_asset_id=asset_id)
+    session.add(market)
+    session.flush()
+    return Analysis(asset_id=asset_id, exchange_market_id=market.id, interval="1h")
 
 
 def _succeeded_job(analysis_id, payload):
@@ -30,21 +35,23 @@ def test_failure_mid_unit_of_work_leaves_no_partial_state(db_session):
     with pytest.raises(RuntimeError):
         with transaction(db_session):
             asset = create_asset(db_session, symbol="ATOM", name="Cosmos", coingecko_id="cosmos")
-            analysis = _analysis(asset.id)
+            analysis = _analysis(db_session, asset.id)
             db_session.add(analysis)
             db_session.flush()
             db_session.add(_succeeded_job(analysis.id, {}))
             db_session.flush()
-            raise RuntimeError("simulated failure after three writes")
+            raise RuntimeError("simulated failure after four writes")
 
     assert get_asset_by_coingecko_id(db_session, "cosmos") is None
-    assert db_session.scalars(select(Analysis).where(Analysis.symbol == "ATOMUSDT")).all() == []
+    assert db_session.scalars(select(ExchangeMarket).where(
+        ExchangeMarket.native_symbol == "ATOMUSDT")).all() == []
+    assert db_session.scalars(select(Analysis)).all() == []
 
 
 def test_successful_unit_of_work_persists_all_rows(db_session):
     with transaction(db_session):
         asset = create_asset(db_session, symbol="ATOM", name="Cosmos", coingecko_id="cosmos")
-        analysis = _analysis(asset.id)
+        analysis = _analysis(db_session, asset.id)
         db_session.add(analysis)
         db_session.flush()
         db_session.add(_succeeded_job(analysis.id, {"k": 1}))

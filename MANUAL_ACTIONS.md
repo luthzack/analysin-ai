@@ -17,10 +17,13 @@ nullable, set only on SUCCEEDED; TD-54) and removed; implemented in T3.4.
 | MA-02 | Decide how the system reaches exchange APIs (blocked on this network) | High | **Yes**: live futures, Bybit, OKX | OPEN |
 | MA-03 | Choose the LLM provider and supply an API key | High | **Yes**: T8.2, T8.4 | OPEN |
 | MA-06 | Approve pushing commits to GitHub (enables CI) | High | Partly: T1.6 verification | OPEN |
-| MA-05 | Approve applying pending migrations to the dev database | High | Only before ingesting into the dev DB | ACTIONABLE for `d9b9a0043a96` and `b39a531d0efa`; Phase 3 migration after T3.5 |
+| MA-05 | Approve applying migration `7c3e5a9d2b41` (T3.6) to `analysin_demo` only | High | T3.6 | ACTIONABLE: backup taken and verified offline; restore test needs `analysin_restore_test` created by the owner; migration needs separate explicit approval |
 | MA-07 | Decide the deployment target | Medium | Later (deployment readiness) | OPEN |
 | MA-08 | Provide UiPath environment access | Medium | Later (T10.3) | NOT YET ACTIONABLE |
 | MA-09 | Manual acceptance testing | Medium | Later (each user-facing release) | NOT YET ACTIONABLE |
+| MA-12 | Open `AnalysinRobot` in Studio, validate `WorkflowRun.xaml`, set it as an entry point, attended test run | High | `WorkflowRun.xaml` is unverified until done | OPEN |
+| MA-11 | Create `/mnt/d/AnalysinData/workflow-runs` and set `ROBOT_SERVICE_TOKEN` (distinct from `SERVICE_TOKEN`) in `.env` | High | Workflow-run endpoints answer 503 until done | OPEN |
+| MA-10 | Create the screenshot storage directory `/mnt/d/AnalysinData/screenshots` (`D:\AnalysinData\screenshots`) | Medium | Screenshot uploads answer 503 until it exists | OPEN |
 
 Optional improvements: OP-01 to OP-06 (below).
 
@@ -69,26 +72,57 @@ Optional improvements: OP-01 to OP-06 (below).
 6. **Priority:** High.
 7. **Blocks:** T8.2, T8.4, and indirectly T8.3.
 8. **Status:** OPEN.
+9. **Update 2026-11-20 (T8.6):** for screenshot extraction the provider is Gemini (budget IDR 0:
+   key from a Google AI Studio project **with billing disabled**; no OpenAI/Anthropic). Set
+   `GEMINI_ENABLED`, `GEMINI_API_KEY`, `GEMINI_MODEL` in `.env` yourself (see
+   `docs/SCREENSHOTS.md`), then approve the one-call live smoke test described there.
 
-### MA-05 — Approve applying pending migrations to the dev database
+### MA-05 — Approve applying migration `7c3e5a9d2b41` to `analysin_demo` (T3.6)
 
-1. **Action:** Approve applying verified migrations to `marketmind`:
-   - revision `d9b9a0043a96` (`market_candles.trade_count` nullable; verified on
-     `analysin_test` 2026-11-15, T5.3). Needed before Bybit/OKX candles can be stored in the
-     dev DB; its downgrade refuses while NULL trade counts exist;
-   - revision `b39a531d0efa` (job queue schema, T3.4; verified on `analysin_test` 2026-11-15).
-     Needed before the Analysis Job API can run against the dev DB. **Its downgrade refuses
-     whenever `jobs` contains any row**, so it is effectively irreversible once jobs exist;
-   - the Phase 3 schema migration, after it is verified on the test database (T3.5).
-2. **Why:** Schema changes to the development database need explicit approval.
-   Claude will take a fresh `pg_dump` first.
-3. **Steps:** Review the migration summary Claude provides, then reply "approve".
-4. **Where:** Decision.
-5. **Permissions:** None.
-6. **Priority:** High (when reached).
-7. **Blocks:** T3.6 and everything that writes real data.
-8. **Status:** ACTIONABLE for `d9b9a0043a96` and `b39a531d0efa` (no urgency until ingestion or
-   jobs write to the dev DB); the Phase 3 migration is NOT YET ACTIONABLE (needs T3.5).
+1. **Action:** Approve, as a separate explicit instruction, applying revision `7c3e5a9d2b41`
+   (Phase 3: `exchange_markets`, candles and analyses re-keyed; T3.1–T3.3, round trip with data
+   verified on `analysin_test`, T3.5) to **`analysin_demo` and no other database**. It is
+   currently at `b39a531d0efa`, so this is the only pending revision there. Its upgrade refuses,
+   changing nothing, if any `analyses` row exists, a candle identity cannot be mapped, or a
+   candle violates the new CHECKs; its downgrade refuses once markets carry asset mappings or
+   metadata.
+2. **Target rules (mandatory):**
+   - The only approved target is `analysin_demo`. **`marketmind`, the database in `.env`'s
+     `DATABASE_URL`, must never be migrated by accident**: never run the Alembic CLI
+     (`alembic upgrade …`) for T3.6, because `migrations/env.py` uses `DATABASE_URL`.
+   - The migration runs in one Python process that builds the target connection explicitly
+     (`make_url(DATABASE_URL).set(database="analysin_demo")`, never printed), exports it as that
+     process's `DATABASE_URL` before any backend import, and asserts before any DDL that the
+     engine's database and `current_database()` are `analysin_demo` and the revision is
+     `b39a531d0efa`. It upgrades to the explicit revision `7c3e5a9d2b41`, not `head`. `.env` is
+     not modified.
+   - The API and the worker must be **stopped** for the whole migration (it locks
+     `market_candles` and `analyses` exclusively); no other session may be active on
+     `analysin_demo` (checked in `pg_stat_activity` right before).
+   - A **verified backup is mandatory**: a custom-format `pg_dump` of `analysin_demo` taken
+     before the migration, with SHA-256 recorded and re-checked, and its archive catalog
+     readable. Taken 2026-11-19: `/mnt/d/analysin-backups/analysin_demo_pre_t36_20261119.dump`
+     (36,266 bytes, SHA-256 `8d067e369005ba972fd0263be27e7848da58133e914dcd8461677b6ad59b3d21`;
+     catalog and full offline decode verified: 328 candles, 5 jobs, 0 analyses, revision
+     `b39a531d0efa`). An isolated restore test needs an empty database
+     `analysin_restore_test`, which the application role cannot create (no CREATEDB, TD-43):
+     the owner creates it, e.g. `CREATE DATABASE analysin_restore_test OWNER marketmind_user;`
+     as a PostgreSQL admin (as for `analysin_test`, MA-01). A new backup is required if
+     `analysin_demo` changes before the migration.
+   - Read-only checks immediately before: revision, counts, and the migration's own
+     refusal conditions on every candle; a read-only data fingerprint of the candles is
+     recorded and compared after the migration.
+3. **Why:** Schema changes to a development database need explicit approval; the default
+   configuration points at a different database (`marketmind`).
+4. **Steps:** (a) optionally create `analysin_restore_test` for the restore test; (b) stop the
+   API and worker; (c) reply with an explicit approval of the T3.6 migration to
+   `analysin_demo`. Preparing, checking or backing up is not approval to migrate.
+5. **Where:** Decision; pgAdmin/psql as admin for the optional restore-test database.
+6. **Permissions:** PostgreSQL admin only for creating `analysin_restore_test`.
+7. **Priority:** High (when reached).
+8. **Blocks:** T3.6 and everything that writes real data to `analysin_demo`.
+9. **Status:** ACTIONABLE. Backup taken and verified offline (restore test pending the
+   database above); the migration itself awaits separate explicit approval.
 
 ### MA-06 — Approve pushing commits to GitHub
 
@@ -162,3 +196,93 @@ Optional improvements: OP-01 to OP-06 (below).
 | OP-04 | X (Twitter) API bearer token | Social signals for news/project intelligence (unscheduled scope) | Browser (X developer portal), then `.env` | Paid tiers; only when scheduled. |
 | OP-05 | Regular backups of the dev DB | Protect development data before schema changes | Windows | Scheduled `pg_dump` (Task Scheduler) to a folder outside the repo. |
 | OP-06 | Approve cleanup | Remove the 27 empty package-named directories (H1), the legacy `scripts/test_*.py` once T1.5 passes (H2), and the leftover BTC test row in the dev DB (H3) | Decision | Reply with the items to approve. Nothing is deleted without approval. |
+
+---
+
+## MA-10: Create the screenshot storage directory
+
+1. **Action:** create the directory once, e.g. `mkdir -p /mnt/d/AnalysinData/screenshots` in WSL
+   (Windows: `D:\AnalysinData\screenshots`), or set `SCREENSHOT_STORAGE_DIR` in `.env` to another
+   existing absolute directory outside the repository.
+2. **Why manual:** the API never creates it (fail closed, TD-63); it lies outside the repository.
+3. **Until done:** `POST/GET /api/v1/screenshots` answer `503 screenshot_storage_unavailable`;
+   nothing else is affected. See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
+## MA-11: Enable workflow runs
+
+1. **Action:** `mkdir -p /mnt/d/AnalysinData/workflow-runs` in WSL (or set `WORKFLOW_RUN_STORAGE_DIR`
+   to another existing absolute directory outside the repository), and add a new random
+   `ROBOT_SERVICE_TOKEN=` line to `.env` that differs from `SERVICE_TOKEN`. Give that token to the
+   UiPath robot only (Orchestrator credential asset, or the robot's environment), never to the website. The robot needs
+   only this token (not `SERVICE_TOKEN`); remove `SERVICE_TOKEN` from any robot asset or config.
+2. **Why manual:** the directory is never created automatically (TD-63/TD-67), and `.env` holds secrets.
+3. **Until done:** `/api/v1/workflow-runs*` answer 503 (`workflow_storage_unavailable` /
+   `robot_auth_not_configured`); nothing else is affected. Restart the API after editing `.env`.
+
+
+## MA-12: Validate and test `WorkflowRun.xaml` in UiPath Studio
+
+1. **Action:** follow `D:\AnalysinRobot\WorkflowRun\README.md` (open, Analyze/Validate, fix any
+   reported expression, set as entry point, attended run against a run created and confirmed with
+   the website token). Requires MA-11 first.
+2. **Why manual:** no UiPath CLI on this machine, and running the robot drives a live API.
+3. **Until done:** T10.6 stays IN PROGRESS; the website flow cannot be tested end to end.
+
+
+## MA-13: Configure and live-verify intelligence sources (T11.3)
+
+1. **Action:** decide whether to enable collection. If yes, add to `.env`: `INTELLIGENCE_ENABLED=true`,
+   `COINGECKO_API_KEY=` (a CoinGecko Demo or Pro key) and `COINGECKO_API_PLAN=demo|pro`. Keep
+   `X_API_ACCESS_VERIFIED=false` until the X account's tier allows `GET /2/tweets/counts/recent` and
+   `GET /2/tweets/search/recent`; check that by hand, then set it to `true`. Approve one live check of
+   each source (CoinGecko, DefiLlama `aave-v3`/`uniswap-v3`, GDELT, the five RSS feeds in
+   `backend/intelligence/articles.py`).
+2. **Why manual:** needs keys and external requests (quota), which need approval.
+3. **Until done:** every intelligence section is `unavailable`; nothing else is affected.
+
+
+## MA-15: Check CoinPaprika's terms before showing its data publicly (TD-73)
+
+1. **Action:** read CoinPaprika's API terms (free plan: attribution wording, call limits,
+   whether data may be shown in a publicly accessible report). Only then, and only for a
+   deployment that may show it, set `COINPAPRIKA_ENABLED=true` in `.env` (with
+   `INTELLIGENCE_ENABLED=true`) and restart the API. Approve one live collector check (2 GETs:
+   `/v1/coins/btc-bitcoin`, `/v1/tickers/btc-bitcoin`) before relying on it.
+2. **Why manual:** licensing is a legal decision; enabling changes `.env` and needs a restart.
+3. **Until done:** the provider stays off; project intelligence is `unavailable` without a
+   CoinGecko key, as before. Development/test use only.
+
+
+## MA-17: Validate and test the persistent worker (TD-76)
+
+1. **Action:** in Studio open `D:\AnalysinRobot`, Validate `WorkflowRunWorker.xaml`,
+   `WorkflowRunSteps\ClaimRun.xaml` and the project; then the empty-queue test (Run File with
+   `in_MaxRuntimeMinutes=3`, no pending runs, AI flags off), then the stop-file test. Later: mark
+   the worker as an entry point and publish 1.0.3 (1.0.2 stays the fallback).
+2. **Why manual:** Studio validation and robot runs need the Windows GUI.
+3. **Until done:** runs are started by hand with `WorkflowRun.xaml` as before.
+
+
+## MA-16: Approve one live DeepSeek interpretation test (TD-75)
+
+1. **Action:** check the DeepSeek balance and approve exactly one request (procedure in
+   `docs/AI_INTERPRETATION.md` and the Phase 2L.2 report: stored evidence, no workflow run, no
+   database write). Only after it passes, decide whether to set `AI_INTERPRETATION_PROVIDER=deepseek`
+   and `DEEPSEEK_ENABLED=true` in `.env` and restart the API.
+2. **Why manual:** paid request; enabling changes `.env` and needs a restart.
+3. **Until done:** DeepSeek is off; interpretation uses Gemini as before.
+
+
+## MA-14: Validate `CompleteRun.xaml` (Phase 2B + 2C) in Studio and publish a new package (T11.4, T11.6)
+
+1. **Action:** open `D:\AnalysinRobot` in Studio and open `WorkflowRunSteps/CompleteRun.xaml`. Run
+   Analyze/Validate File, then Validate Project, and report any error text. Watch the
+   `InterruptibleDoWhile` condition, the `Delay` inside the `If`, and the `JObject.Parse(…).SelectToken(…)`
+   expressions. Then make an attended run, first with collectors off (expect the warning "No
+   intelligence was collected…", then "AI interpretation unavailable (interpretation_provider_unavailable)…"
+   and a technical-only report with `ai_interpretation.status = unavailable`). If it passes, publish a new package
+   version (e.g. 1.0.2) and update the Orchestrator process. The published 1.0.1 keeps working,
+   technical-only.
+2. **Why manual:** there is no UiPath CLI here, and publishing changes Orchestrator.
+3. **Until done:** T11.4 stays IN PROGRESS, and robots running 1.0.1 never trigger collection.
+

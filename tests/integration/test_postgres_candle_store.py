@@ -320,3 +320,95 @@ def test_analysis_runs_on_stored_candles_with_point_in_time_cutoff(store, reader
     assert report.as_of == T0 + 100 * H  # last eligible candle: 99h, ended at 100h
     assert report.candle_count == 100
     assert not any("stale" in w.lower() for w in report.warnings)
+
+
+# --- MarketRef -> exchange_markets resolution (T3.2, TD-51) -------------------------
+
+def _markets(db_session_factory, native_symbol="BTCUSDT"):
+    with db_session_factory() as session:
+        return [tuple(r) for r in session.execute(text(
+            "SELECT exchange, market_type, native_symbol, base_asset_id, quote_asset_id, "
+            "settle_asset_id, is_trading, tick_size, step_size, contract_size "
+            "FROM exchange_markets WHERE native_symbol = :s ORDER BY exchange, market_type"),
+            {"s": native_symbol}).all()]
+
+
+def _market_id(db_session_factory, market):
+    with db_session_factory() as session:
+        return session.scalar(text(
+            "SELECT id FROM exchange_markets WHERE exchange = :e AND market_type = :t "
+            "AND native_symbol = :s"),
+            {"e": market.exchange, "t": market.market_type.value, "s": market.native_symbol})
+
+
+def test_first_upsert_creates_one_identity_only_market(store, db_session_factory):
+    assert _markets(db_session_factory) == []
+    assert store.upsert(BYBIT, "1h", [candle(0)]) == 1
+    assert store.upsert(BYBIT, "1h", [candle(1)]) == 1
+    assert store.upsert(BYBIT, "4h", [candle(0, close_time=T0 + 4 * H - timedelta(seconds=1))]) == 1
+    # One row per market (not per interval or call); no asset mapping or metadata inferred.
+    assert _markets(db_session_factory) == [
+        ("BYBIT", "SPOT", "BTCUSDT", None, None, None, None, None, None, None)]
+    with db_session_factory() as session:
+        keyed = session.execute(text(
+            "SELECT DISTINCT exchange_market_id FROM market_candles")).scalars().all()
+    assert keyed == [_market_id(db_session_factory, BYBIT)]
+
+
+def test_reads_of_an_unknown_market_create_nothing(store, reader, db_session_factory):
+    assert store.latest_open_time(BYBIT, "1h") is None
+    assert store.open_times_between(BYBIT, "1h", T0, T0 + 10 * H) == []
+    assert reader.recent_candles(BYBIT, "1h", 5) == []
+    assert _markets(db_session_factory) == []
+
+
+def test_same_native_symbol_isolated_by_exchange_and_market_type(store, reader,
+                                                                  db_session_factory):
+    perp = MarketRef("BYBIT", MarketType.PERP_LINEAR, "BTCUSDT")
+    other = MarketRef("OKXTEST", MarketType.SPOT, "BTCUSDT")
+    store.upsert(BYBIT, "1h", [candle(0, close="101")])
+    store.upsert(perp, "1h", [candle(0, close="102"), candle(1, close="102")])
+    store.upsert(other, "1h", [candle(5, close="103")])
+    assert [c.close for c in reader.recent_candles(BYBIT, "1h", 9)] == [Decimal("101")]
+    assert [c.close for c in reader.recent_candles(perp, "1h", 9)] == [Decimal("102")] * 2
+    assert hours(c.open_time for c in reader.recent_candles(other, "1h", 9)) == [5]
+    assert store.latest_open_time(perp, "1h") == T0 + H
+    assert [m[:3] for m in _markets(db_session_factory)] == [
+        ("BYBIT", "PERP_LINEAR", "BTCUSDT"), ("BYBIT", "SPOT", "BTCUSDT"),
+        ("OKXTEST", "SPOT", "BTCUSDT")]
+
+
+def test_existing_mapped_market_is_reused_and_left_untouched(store, reader, db_session_factory):
+    with db_session_factory() as session, session.begin():
+        asset = Asset(symbol="BTC", name="Bitcoin", coingecko_id="t32-store-bitcoin")
+        session.add(asset)
+        session.flush()
+        session.execute(text(
+            "INSERT INTO exchange_markets (exchange, market_type, native_symbol, base_asset_id, "
+            "is_trading, tick_size) VALUES ('BYBIT', 'SPOT', 'BTCUSDT', :a, true, 0.01)"),
+            {"a": asset.id})
+        asset_id = asset.id
+    before = _markets(db_session_factory)
+    assert store.upsert(BYBIT, "1h", [candle(0)]) == 1
+    assert _markets(db_session_factory) == before == [
+        ("BYBIT", "SPOT", "BTCUSDT", asset_id, None, None, True, Decimal("0.01"), None, None)]
+    assert len(reader.recent_candles(BYBIT, "1h", 5)) == 1
+
+
+def test_failed_first_upsert_leaves_no_market_row(store, db_session_factory, monkeypatch):
+    def fail(session, rows):
+        raise ConnectionError("simulated failure after resolving the market")
+
+    monkeypatch.setattr(candle_store_module, "upsert_candles", fail)
+    with pytest.raises(ConnectionError):
+        store.upsert(BYBIT, "1h", [candle(0)])
+    assert _markets(db_session_factory) == []  # market row rolled back with the candles
+
+
+def test_invalid_market_type_or_batch_resolves_nothing(store, db_session_factory):
+    with pytest.raises(ValidationError):
+        store.upsert(MarketRef("BYBIT", "OPTION", "BTCUSDT"), "1h", [candle(0)])
+    with pytest.raises(ValidationError):
+        store.upsert(BYBIT, "1h", [candle(0), candle(1, low=Decimal("0"))])
+    assert store.upsert(BYBIT, "1h", []) == 0
+    assert _markets(db_session_factory) == []

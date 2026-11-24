@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+/*
+ * Analysin design tokens.
+ *
+ * Surfaces step from sunken (status bar, code wells) through canvas (page) to
+ * surface (the one boxed focal module) and elevated (insets, inputs, hover).
+ * Emerald is the accent: primary action, active navigation, positive state.
+ * Amber marks sample data and warnings. Text never takes a chart series colour.
+ * Text colours on every surface meet WCAG AA (4.5:1) at the sizes used.
+ */
+@theme {
+  --color-sunken: #0c1319;
+  --color-canvas: #101820;
+  --color-surface: #131e27;
+  --color-elevated: #17232c;
+  --color-raised: #1c2933;
+
+  --color-line: #263640;
+  --color-line-subtle: #1c2a33;
+  --color-line-strong: #36495a;
+
+  --color-ink: #e7edf2;
+  --color-ink-secondary: #91a1ac;
+  --color-ink-muted: #7f909b;
+  --color-ink-faint: #4f616d; /* non-text only: rules, inactive glyphs */
+
+  --color-accent: #36c995;
+  --color-accent-strong: #5ad8aa;
+  --color-on-accent: #07140f;
+
+  --color-positive: #36c995;
+  --color-negative: #f07178;
+  --color-warning: #e8b45a;
+  --color-info: #6fa8dc;
+
+  /* Price chart: neutral candles (hollow up, filled down) keep red/green out of
+     the price marks; the EMA pair passed the dark-surface palette checks. */
+  --color-candle-up: #c9d3da;
+  --color-candle-down: #6b7d89;
+  --color-ema-fast: #3987e5;
+  --color-ema-slow: #d95926;
+  --color-volume: #2c3e4b;
+  --color-chart-grid: #1d2b35;
+  --color-chart-axis: #34495a;
+  --color-chart-crosshair: #5a7183;
+
+  /* Type scale: dense, research-tool sizes. */
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 1rem;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1rem;
+  --text-body: 0.8125rem;
+  --text-body--line-height: 1.25rem;
+  --text-copy: 0.875rem;
+  --text-copy--line-height: 1.375rem;
+  --text-heading: 0.9375rem;
+  --text-heading--line-height: 1.375rem;
+  --text-figure: 1.375rem;
+  --text-figure--line-height: 1.75rem;
+  --text-display: 1.625rem;
+  --text-display--line-height: 2rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  background: var(--color-canvas);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-accent) 32%, transparent);
+  color: var(--color-ink);
+}
+
+/* Financial values line up in columns everywhere. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -21,9 +21,16 @@ the interval, every candle (`validate_candle`) and exact representability of
 every value in the column types (TD-53). Values are never rounded and Decimal is
 never converted to float.
 
-The candle identity is the string tuple (exchange, market_type, symbol,
-interval). The mapping from `MarketRef` lives only in this module, so the later
-re-key to `exchange_markets` (T3.2) does not change the protocols.
+Market resolution (T3.2): the stored candle identity is (exchange_market_id,
+interval, open_time). The mapping from `MarketRef` (exchange, market_type,
+native_symbol) to the `exchange_markets` row lives only in this module, so the
+ingestion and analysis protocols are unchanged. Reads resolve the market in the
+same statement (a scalar subquery): an unknown market simply has no candles and
+no row is created. `upsert()` resolves the market inside its own transaction and,
+if the market is new, inserts an identity-only `exchange_markets` row (asset
+mapping, sizes and trading status NULL until instrument sync, T4.6; nothing is
+inferred from the symbol), so the market row and its first candles commit or roll
+back together.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -35,12 +42,17 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.core.errors import ValidationError
+from backend.database.models.exchange_market import ExchangeMarket
 from backend.database.models.market_candle import MarketCandle
 from backend.database.repositories.candle_repository import (
     get_latest_open_time,
     get_open_times_between,
     get_recent_candle_rows,
     upsert_candles,
+)
+from backend.database.repositories.exchange_market_repository import (
+    ensure_exchange_market_id,
+    exchange_market_id_subquery,
 )
 from backend.database.unit_of_work import transaction
 from backend.exchanges.base import MarketType
@@ -51,6 +63,7 @@ from backend.market.intervals import ensure_utc, interval_delta
 SessionFactory = Callable[[], Session]
 
 _COLUMNS = MarketCandle.__table__.c
+_MARKET_COLUMNS = ExchangeMarket.__table__.c
 _DECIMAL_COLUMNS = ("open", "high", "low", "close", "base_volume", "quote_volume")
 _BIGINT_MAX = 2**63 - 1
 
@@ -94,8 +107,8 @@ def fits_numeric(value: Decimal, precision: int, scale: int) -> bool:
     return fractional_digits <= scale and integer_digits <= precision - scale
 
 
-def _check_text(name: str, value: object) -> str:
-    max_length = _COLUMNS[name].type.length
+def _check_text(name: str, value: object, column) -> str:
+    max_length = column.type.length
     if not isinstance(value, str) or not value:
         raise ValidationError(f"{name} must be a non-empty string")
     if "\x00" in value:
@@ -108,7 +121,8 @@ def _check_text(name: str, value: object) -> str:
 
 
 def _identity(market: MarketRef, interval: str) -> dict[str, str]:
-    """Validated column values identifying one market and interval."""
+    """Validated values identifying one market and interval: the `exchange_markets`
+    identity (exchange, market_type, native_symbol) plus the candle interval."""
     if not isinstance(market, MarketRef):
         raise ValidationError("market must be a MarketRef")
     if not isinstance(interval, str):
@@ -119,11 +133,22 @@ def _identity(market: MarketRef, interval: str) -> dict[str, str]:
     except ValueError:
         raise ValidationError(f"Unknown market_type {market.market_type!r}") from None
     return {
-        "exchange": _check_text("exchange", market.exchange),
-        "market_type": _check_text("market_type", market_type.value),
-        "symbol": _check_text("symbol", market.native_symbol),
-        "interval": _check_text("interval", interval),
+        "exchange": _check_text("exchange", market.exchange, _MARKET_COLUMNS.exchange),
+        "market_type": _check_text("market_type", market_type.value,
+                                   _MARKET_COLUMNS.market_type),
+        "native_symbol": _check_text("symbol", market.native_symbol,
+                                     _MARKET_COLUMNS.native_symbol),
+        "interval": _check_text("interval", interval, _COLUMNS.interval),
     }
+
+
+def _market_key(identity: Mapping[str, str]) -> dict[str, str]:
+    return {k: identity[k] for k in ("exchange", "market_type", "native_symbol")}
+
+
+def _market_id_expression(identity: Mapping[str, str]):
+    """SQL expression resolving the market id within a read statement (NULL if unknown)."""
+    return exchange_market_id_subquery(**_market_key(identity))
 
 
 def _check_candle_type(candle: object) -> Candle:
@@ -147,9 +172,10 @@ def _check_storable(candle: Candle) -> Candle:
     return candle
 
 
-def candle_to_row(identity: Mapping[str, str], candle: Candle) -> dict[str, Any]:
+def candle_to_row(exchange_market_id: int, interval: str, candle: Candle) -> dict[str, Any]:
     return {
-        **identity,
+        "exchange_market_id": exchange_market_id,
+        "interval": interval,
         "open_time": ensure_utc(candle.open_time),
         "close_time": ensure_utc(candle.close_time),
         "open": candle.open,
@@ -188,7 +214,8 @@ class PostgresCandleStore:
     def latest_open_time(self, market: MarketRef, interval: str) -> datetime | None:
         identity = _identity(market, interval)
         with _own_session(self._session_factory) as session:
-            latest = get_latest_open_time(session, **identity)
+            latest = get_latest_open_time(session, _market_id_expression(identity),
+                                          identity["interval"])
         return None if latest is None else ensure_utc(latest)
 
     def open_times_between(
@@ -198,7 +225,9 @@ class PostgresCandleStore:
         identity = _identity(market, interval)
         start, end = ensure_utc(start), ensure_utc(end)
         with _own_session(self._session_factory) as session:
-            times = get_open_times_between(session, **identity, start_time=start, end_time=end)
+            times = get_open_times_between(session, _market_id_expression(identity),
+                                           identity["interval"], start_time=start,
+                                           end_time=end)
         return [ensure_utc(t) for t in times]
 
     def upsert(self, market: MarketRef, interval: str, candles: Sequence[Candle]) -> int:
@@ -208,12 +237,13 @@ class PostgresCandleStore:
         rejects the batch and nothing is written.
         """
         identity = _identity(market, interval)
-        rows = [candle_to_row(identity,
-                              _check_storable(validate_candle(_check_candle_type(c), interval)))
-                for c in candles]
-        if not rows:
+        checked = [_check_storable(validate_candle(_check_candle_type(c), interval))
+                   for c in candles]
+        if not checked:
             return 0
         with _own_session(self._session_factory) as session:
+            market_id = ensure_exchange_market_id(session, **_market_key(identity))
+            rows = [candle_to_row(market_id, interval, c) for c in checked]
             return upsert_candles(session, rows)
 
 
@@ -239,6 +269,7 @@ class PostgresCandleReader:
             raise ValidationError("limit must be >= 1")
         cutoff = None if until is None else ensure_utc(until) - interval_delta(interval)
         with _own_session(self._session_factory) as session:
-            rows = get_recent_candle_rows(session, **identity, limit=limit,
+            rows = get_recent_candle_rows(session, _market_id_expression(identity),
+                                          identity["interval"], limit=limit,
                                           open_time_at_most=cutoff)
         return [row_to_candle(row) for row in rows]

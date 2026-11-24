@@ -1,14 +1,14 @@
 # Project Status — Analysin AI
 
-**Last audit:** 2026-11-16 (T6.5 retries, lease recovery, heartbeat) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
+**Last audit:** 2026-11-19 (T3.1–T3.3 `exchange_markets` and re-keying, T3.5 round trip) · **Branch:** `main` · **State:** local commits not yet pushed to `origin/main` (MA-06)
 
 ## Dashboard
 
 | Measure | Value | Basis |
 |---|---|---|
-| **Overall progress (verified)** | **57%** (96 / 167) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
-| Implementation (code exists, incl. unverified) | 66% (110 / 167) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
-| Testing | **1155 tests pass, 0 skipped** · 281 integration tests run on `analysin_test` (incl. job-idempotency, job-claim, lease-recovery, worker-lease and real lock-timeout tests with real commits, cleaned up per key); dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trip (`pytest -m migration_roundtrip`) passes | `pytest` (2026-11-16): 1155 passed, 1 deselected (on-demand round trip), 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 281 passed; ruff clean |
+| **Overall progress (verified)** | **68.7%** (138 / 201) | Weighted COMPLETED tasks in [TASK_TRACKER.md](TASK_TRACKER.md) |
+| Implementation (code exists, incl. unverified) | 78% (140 / 179) | Adds NEEDS VERIFICATION tasks T1.6, T4.3, T4.4, T4.5 |
+| Testing | **1457 tests pass, 0 skipped** · 350 integration tests run on `analysin_test` (incl. job-idempotency, job-claim, lease-recovery, worker-lease, real lock-timeout and concurrent market-data refresh tests with real commits, cleaned up per key); dev DB write counters unchanged by a run (checked 2026-11-15, MA-01); on-demand migration round trips (`pytest -m migration_roundtrip`: Phase 3 with data, T3.4) pass | `pytest` (2026-11-19): 1457 passed, 2 deselected (on-demand round trips), 0 skipped, 0 failed, 1 warning (Starlette/httpx deprecation); `pytest -m integration`: 350 passed; `pytest -m migration_roundtrip`: 2 passed; ruff clean |
 | Integration (end-to-end pipeline) | **Ingestion verified deterministically** (not weighted) | Real Binance/Bybit/OKX adapters (SPOT markets only) → HTTP client → simulated exchanges (`httpx.MockTransport`) → backfill / repair / sync → `PostgresCandleStore` → `PostgresCandleReader` on `analysin_test` (T5.7). Not run against a live exchange (MA-02) or on the dev DB (revision `d9b9a0043a96` not applied there; MA-05); the worker (T6.2/T6.5) runs queued analysis jobs on stored candles end to end on `analysin_test`, with retries, heartbeat and lease recovery (no ingestion step) |
 | Deployment readiness | **0%** | No deployment target, CI never run, only interim single-token API auth (T9.2 open) |
 
@@ -36,6 +36,46 @@ blocked, skipped or documentation-only work counts as 0.
   recovery, heartbeat) not started.
 - 2026-11-16: T6.5 completed (failure classification and retries with backoff and Retry-After,
   heartbeat lease renewal, expired-lease recovery at startup and every 60 s): **57.5%** (96/167).
+- 2026-11-18: T6.6 added (weight 2) and completed (worker-side market-data refresh before live
+  analyses, transparent fallback to stored candles, TD-60): **58.0%** (98/169).
+- 2026-11-18: T6.7 added (weight 1) and completed (cross-job rate-limit cooldown, strict exchange
+  URL validation, partial ingestion failure tests, TD-61): **58.2%** (99/170).
+- 2026-11-19: T3.1–T3.3 completed (`exchange_markets`, candles and analyses re-keyed, revision
+  `7c3e5a9d2b41`, TD-62) and T3.5 completed (round trip of the Phase 3 migration with data):
+  **68.8%** (117/170).
+- 2026-11-20: T9.7 (T-SS1, chart screenshot upload and validation, weight 2) added and completed
+  (TD-63): **69.2%** (119/172). Only the non-database suite was run (1209 pass); the
+  integration test count above is from 2026-11-19.
+- 2026-11-20: T9.8 (T-SS2, screenshot reference on analysis jobs, weight 2) added and
+  completed (TD-64): **69.5%** (121/174). Only the non-database suite was run (1262 pass).
+- 2026-11-20: T8.5 (vision extraction foundation, Phase 1, weight 2) added and completed
+  (TD-65): **69.9%** (123/176). Non-database suite 1395 pass. Gemini transport, the
+  extraction endpoint and the confirmation flow are not implemented.
+- 2026-11-20: T8.6 (Gemini adapter, request guard, extraction endpoint, weight 3) added and
+  completed (TD-66): **70.4%** (126/179). Non-database suite 1485 pass (mocked HTTP only). No
+  live Gemini request has been made; the confirmation UI and screenshot-to-report E2E remain.
+- 2026-11-21: T10.4 (workflow-run backend, Phase 1A, weight 3) added and completed (TD-67):
+  **70.9%** (129/182). Non-database suite 1915 pass (offline). Frontend and UiPath not yet switched
+  to workflow runs; MA-11 (storage directory, robot token) open.
+- 2026-11-22: T10.5 (robot HTTP contract tests, weight 1, COMPLETED, TD-68) and T10.6 (UiPath
+  `WorkflowRun.xaml`, weight 3, IN PROGRESS) added: **69.9%** (130/186). The XAML passes static
+  checks only; it has not been opened in Studio or run (MA-12). The report is technical-only:
+  no intelligence collectors exist.
+- 2026-11-22: T10.7 (website workflow-run integration, weight 3, IN PROGRESS) added: **68.8%**
+  (130/189). Offline frontend tests, typecheck and lint pass; no browser or live smoke test yet.
+- 2026-11-22: Phase 11 added. T11.1 (intelligence collector foundation, Phase 2A, weight 3,
+  COMPLETED, TD-69), T11.2 (Phase 2B integration, weight 3) and T11.3 (live source verification,
+  weight 1) NOT STARTED: **67.9%** (133/196). 150 offline collector tests; non-DB suite 2245 pass.
+  No request was made to CoinGecko, DefiLlama, GDELT, any RSS feed or X; reports are still
+  technical-only because nothing calls the collectors yet.
+- 2026-11-22: Phase 2B. T11.2 re-scoped to the backend integration (weight 3 → 2) and
+  COMPLETED (TD-70); T11.4 (UiPath CompleteRun, weight 1, IN PROGRESS, MA-14) and T11.5 (Phase 2C
+  AI interpretation, weight 2) added: **68.2%** (135/198). Non-DB suite 2282 pass. Collectors stay
+  off; no external request, workflow run or analysis job was made; Studio validation pending.
+- 2026-11-22: Phase 2C. T11.5 (multi-source AI interpretation, weight 2) COMPLETED offline
+  (TD-72); T11.6 (UiPath interpretation step, weight 1, IN PROGRESS) and T11.7 (live Gemini
+  validation, weight 1) added: **68.5%** (137/200). Non-DB suite 2430 pass; frontend 46 pass. No
+  Gemini or provider request; not production-ready until T11.3/T11.7.
 
 ### Verification levels (ingestion and exchanges)
 
@@ -56,8 +96,9 @@ blocked, skipped or documentation-only work counts as 0.
 
 **Phase 1 — Test infrastructure: done except CI** (T1.6 awaits MA-06). The dedicated test
 database `analysin_test` exists and the full suite, including all integration tests, runs
-against it. **Phase 3:** the job queue schema (T3.4) is done after the MA-04 decision; the
-`exchange_markets` work (T3.1–T3.3) is unblocked and not started. 4 tasks (weight 14) are implemented and await verification: T1.6 (3) on CI
+against it. **Phase 3:** done on `analysin_test` except the dev-DB apply (T3.6, MA-05):
+job queue schema (T3.4), `exchange_markets` with candles and analyses re-keyed (T3.1–T3.3,
+revision `7c3e5a9d2b41`) and round trips (T3.5). 4 tasks (weight 14) are implemented and await verification: T1.6 (3) on CI
 (MA-06); T4.3–T4.5 (11) on live exchange access (MA-02).
 
 ## Progress by phase
@@ -66,16 +107,62 @@ against it. **Phase 3:** the job queue schema (T3.4) is done after the MA-04 dec
 |---|---|---|---|
 | 1 Test infrastructure | 80% | +3 (T1.6) | Test DB live; CI pending (MA-06) |
 | 2 Backend reliability | 100% | — | Complete; verified on PostgreSQL |
-| 3 Database architecture | 14% | — | Job queue schema done (T3.4); `exchange_markets` and re-keying (T3.1–T3.3) not started |
+| 3 Database architecture | 95% | — | Job queue schema (T3.4), `exchange_markets` + re-keyed candles and analyses (T3.1–T3.3, revision `7c3e5a9d2b41`), round trips (T3.5) verified on `analysin_test`; dev apply (T3.6) awaits MA-05 |
 | 4 Exchange integration | 40% | +11 (T4.3–T4.5) | Binance spot live-checked; Binance futures, Bybit, OKX fixture-tested (live blocked: MA-02) |
 | 5 Market data ingestion | 100% | — | Complete at deterministic level: store/reader (T5.3) and end-to-end with real adapters over simulated HTTP (T5.7); live exchange behaviour unverified (MA-02) |
-| 6 Background jobs | 79% | — | Lifecycle policy (T6.3), job creation (T6.1), worker with atomic claiming (T6.2) and retries, heartbeat and lease recovery (T6.5) done; scheduling (T6.4) not started |
+| 6 Background jobs | 82% | — | Lifecycle policy (T6.3), job creation (T6.1), worker with atomic claiming (T6.2), retries, heartbeat and lease recovery (T6.5), opt-in market-data refresh before live analyses (T6.6) and its hardening (T6.7) done; scheduling (T6.4) not started |
 | 7 Analysis engine | 89% | — | Done except persistence (T7.7) |
 | 8 AI interpretation | 38% | — | Core done; provider blocked (MA-03) |
 | 9 API and security | 11% | — | Error envelope + request IDs done; `/api/v1/analysis-jobs` endpoints, idempotency keys and interim `SERVICE_TOKEN` auth implemented and tested (T9.1–T9.4 IN PROGRESS, not counted) |
 | 10 UiPath integration | 0% | — | Not started |
 
-## Completed in the latest session (2026-11-16)
+## Completed in the latest session (2026-11-19)
+
+T3.1–T3.3 (TD-62), revision `7c3e5a9d2b41` after `b39a531d0efa`: new `exchange_markets`
+(identity unique on exchange, market type and native symbol; base/quote/settle asset FKs,
+trading status and sizes all nullable until instrument sync and explicit asset mapping, T4.6).
+The migration backfills one identity-only market per distinct candle identity, re-keys
+`market_candles` in place to `exchange_market_id` (same ids and values), validates, adds the FK,
+the new identity `(exchange_market_id, interval, open_time)` and CHECK constraints, and only
+then drops the old identity columns, constraint and lookup index. `analyses` gets
+`exchange_market_id`, `interval` (was `timeframe`), `updated_at`, a nullable `asset_id` and a
+composite FK that, when `asset_id` is set, requires it to be the market's base asset (MATCH
+SIMPLE). Upgrade and downgrade refuse, before any DDL, whenever data would be guessed, rewritten
+or lost. `MarketRef` resolution stays in `candle_store.py` (TD-51): reads resolve the market in
+the same statement and create nothing; `upsert()` creates an identity-only market inside its
+own transaction (race-safe, verified with concurrent real commits). T3.5: the on-demand round
+trip now covers the Phase 3 migration with committed data plus the T3.4 round trip. 68 new
+tests. *Not applied to any development database (MA-05).*
+
+## Completed in the session of 2026-11-18
+
+T6.6 (TD-60): analyses only read stored candles and nothing ingested after a one-off backfill, so
+jobs kept analysing day-old data (stale warning, `as_of` frozen). With the opt-in setting
+`WORKER_REFRESH_MARKET_DATA=true` (default `false`), a live job first runs the existing
+`backfill` over the `lookback + 1` candles it reads (missing ranges plus the latest stored
+candle, so a candle stored open is closed), inside the heartbeat-protected attempt; historical
+jobs never refresh. Upstream availability failures (5xx, timeouts, connection errors, 429,
+418) fall back to the stored candles with a first report warning naming the exchange and error
+code; the stale-data warning still applies; without analysable stored candles the upstream
+error goes to the retry table, so no result is produced from missing data. 4xx rejections,
+unsupported markets, malformed data and database errors are not fallbacks. API contract,
+payload and result schema 1, `as_of` semantics (TD-57) and the database schema are unchanged.
+94 new tests (unit, and integration on `analysin_test` incl. concurrent refreshes with real
+commits); one-time mutation checks. No real exchange was called: connectivity is unverified
+(MA-02). A supervised live run against `data-api.binance.vision` then succeeded (fetched 29,
+wrote 28, 1 request, job SUCCEEDED with 300 candles and no warnings).
+
+T6.7 (TD-61): a 429 or 418 now pauses all requests to that exchange across jobs for its
+Retry-After (capped at 6 h; 60 s / 1 h defaults), process-locally: refreshes during the pause
+send nothing and fall back at once with a warning saying until when, and a job without stored
+candles is retried no earlier than the pause ends. Requests to one exchange are serialised so a
+concurrent job cannot slip past a cooldown. Startup validates every exchange URL the adapters use
+(including `BINANCE_FUTURES_URL`): whitespace, malformed ports, missing hosts, credentials,
+queries and unsupported schemes stop the worker (exit 2). The worker no longer lets httpx log
+request URLs with query strings. Partial ingestion failures have regression tests. 111 new
+tests; no real exchange call (the cooldown is not live-verified).
+
+## Completed in an earlier session (2026-11-16)
 
 T6.5: every failed attempt is classified (`policy.classify`) and decided (`decide_failure`):
 retryable failures are requeued with exponential backoff (30 s × 2^n, ±10 %, cap 30 min) or the
@@ -102,7 +189,7 @@ T6.1: strict analysis-job request schema and canonical payload, job repository w
 interim Bearer `SERVICE_TOKEN` auth, `/api/v1/analysis-jobs` endpoints; 181 new tests incl.
 concurrency races with real commits on `analysin_test` (cleaned up per reserved key).
 
-## Completed in the previous session (2026-11-15)
+## Completed in an earlier session (2026-11-15)
 
 Ingestion hardening (committed by the owner) · MA-01 test database (owner) and
 `TEST_DATABASE_URL` · T1.2 integration tests verified · T1.3/T1.4/T1.5 test DB set up and green ·
@@ -141,6 +228,11 @@ None in progress.
 - Binance and Bybit `is_closed` comes from the local clock (skew vs Binance measured at
   +0.087 s on 2026-11-14); OKX reports it directly.
 - `retrieved_at` records when candle values last changed, not the last fetch (TD-13).
+- Market-data refresh (TD-60) is off by default and needs a reachable exchange host for the
+  worker process (`api.binance.com` was unreachable from this network, MA-02). A well-formed
+  but wrong host looks like an outage: every job falls back to stored candles (with the
+  warning). Rate-limit cooldowns (TD-61) are process-local: lost when the worker restarts and
+  not shared between worker processes; a long ban is probed once every 6 h.
 - Grounding checks catch numerals and certainty phrases, not numbers written as words (TD-44).
 - Candle patterns are reported without trend context by design (T7.3).
 - Fixed-window backfills re-request every empty pre-listing window on each run (correct, but costs
@@ -205,7 +297,9 @@ None in progress.
 
 **You:** MA-06 (push) to enable CI
 verification of T1.6; MA-05 for revisions `d9b9a0043a96` and `b39a531d0efa` before any ingestion
-or job processing against the dev DB.
+or job processing against the dev DB. To refresh market data in jobs (T6.6), start the worker
+with `WORKER_REFRESH_MARKET_DATA=true` and a `BINANCE_BASE_URL` reachable from that host (MA-02
+decision, e.g. option A); without it jobs keep analysing stored candles only.
 
 **Claude Code, next executable task without manual actions:** final token auth (T9.2), then
 scheduling (T6.4). T6.1, T6.2 and T6.5 are done: queued jobs are executed by the worker with
