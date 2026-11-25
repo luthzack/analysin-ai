@@ -168,16 +168,3 @@ export function Icon({ name, className, strokeWidth = 1.5, ...rest }: IconProps)
     </svg>
   );
 }
-
-/**
- * The Analysin mark: an "A" whose crossbar runs past the letter as a price
- * level, the basic object of technical research.
- */
-export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false" className={className}>
-      <path d="M3.5 20 10 4h2.4L19 20" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M2 14.5h20.5" stroke="var(--color-accent)" strokeWidth="2" />
-    </svg>
-  );
-}

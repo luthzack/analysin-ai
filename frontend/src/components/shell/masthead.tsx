@@ -1,11 +1,12 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { activeNavItem, NAV_ITEMS } from "@/lib/navigation";
-import { Icon, LogoMark } from "@/components/ui/icons";
+import { Icon } from "@/components/ui/icons";
 
 const MENU_ID = "primary-menu";
 
@@ -32,7 +33,15 @@ export function Masthead() {
           href="/"
           className="flex items-center gap-2.5 self-center rounded-xs focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
         >
-          <LogoMark className="size-[22px] text-ink" />
+          <Image
+            src="/brand/analysin-mark.png"
+            alt=""
+            width={24}
+            height={24}
+            unoptimized
+            loading="eager"
+            className="size-6 shrink-0"
+          />
           <span className="text-[15px] leading-none font-semibold tracking-[-0.01em] text-ink">
             Analysin <span className="font-medium text-ink-muted">AI</span>
           </span>
